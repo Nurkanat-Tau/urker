@@ -112,7 +112,7 @@ window.URKER_CONTENT = {
       qtyLabel: 'Саны', // TODO: проверить носителем
       qtyMinus: 'Азайту', // TODO: проверить носителем
       qtyPlus: 'Көбейту', // TODO: проверить носителем
-      qtyMore: '10 данадан көп керек пе? Компанияларға арналған бөлімге өтіңіз.', // TODO: проверить носителем
+      qtyMore: '10 және одан көп керек пе? Компанияларға арналған бөлімге өтіңіз.', // TODO: проверить носителем
       totalLabel: 'Барлығы', // TODO: проверить носителем
       readyNote: 'Дайын болуы — {delivery}', // TODO: проверить носителем
       previewAlt: 'Таңдалған түс пен гравировкасы бар күнделік макеті', // TODO: проверить носителем
@@ -140,7 +140,7 @@ window.URKER_CONTENT = {
       successTitle: 'Рахмет!',
       successText: 'Тапсырысыңызды WhatsApp-та растаймыз. WhatsApp ашылмаса, төмендегі батырманы басыңыз.', // TODO: проверить носителем
       successButton: 'WhatsApp-қа жіберу', // TODO: проверить носителем
-      failTitle: 'Тапсырыс кестеге жазылмады', // TODO: проверить носителем
+      failTitle: 'Тапсырыс сайттан жіберілмеді', // TODO: проверить носителем
       failText: 'Уайымдамаңыз: тапсырыс жоғалмайды. WhatsApp-қа жіберіңіз — біз сол жерде растаймыз.', // TODO: проверить носителем
       orderLabel: 'Тапсырыс', // TODO: проверить носителем
       // Сообщение в WhatsApp. {order} {color} {engraving} {font} {qty} {sum} {name} {city}
@@ -328,7 +328,7 @@ window.URKER_CONTENT = {
       successTitle: 'Спасибо!',
       successText: 'Подтвердим заказ в WhatsApp. Если WhatsApp не открылся, нажмите кнопку ниже.',
       successButton: 'Отправить в WhatsApp',
-      failTitle: 'Заказ не записался в таблицу',
+      failTitle: 'Заказ не отправился с сайта',
       failText: 'Не волнуйтесь: заказ не потеряется. Отправьте его в WhatsApp — там и подтвердим.',
       orderLabel: 'Заказ',
       waOrder: 'Здравствуйте! {order}: Ürker Executive, модель — {model}, цвет — {color}, гравировка — {engraving}, шрифт — {font}, {qty} шт., {sum}. Меня зовут {name}, город: {city}.',

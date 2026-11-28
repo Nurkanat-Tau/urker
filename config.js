@@ -25,4 +25,12 @@ window.URKER_CONFIG = {
     { id: 'organizer' },
     { id: 'lamp' },
   ],
+
+  // Онлайн-оплата. Пусто — оплата через Kaspi после подтверждения в WhatsApp (как сейчас).
+  // Чтобы включить: договор с CloudPayments (Казахстан), затем provider: 'cloudpayments' и publicId из личного кабинета.
+  // API Secret сюда НЕ писать — только в Apps Script → Настройки проекта → Свойства скрипта: CP_PUBLIC_ID, CP_API_SECRET.
+  payment: {
+    provider: '',     // '' | 'cloudpayments'
+    publicId: '',     // Public ID терминала (не секретный)
+  },
 };

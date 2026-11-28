@@ -38,7 +38,7 @@
   <link rel="preload" href="../fonts/lora-cyrillic-ext.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../fonts/golos-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../fonts/golos-cyrillic-ext.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../styles.css?v=20261129s">
+  <link rel="stylesheet" href="../styles.css?v=20261129t">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -72,6 +72,10 @@
         <span class="logo-word" aria-hidden="true" translate="no">Ürker</span>
       </a>
       <div class="header-right">
+        <button class="cart-btn" id="cart-open" type="button" aria-haspopup="dialog" aria-controls="cart">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11.2a1 1 0 0 1-1 .8H7.6a1 1 0 0 1-1-.8L5.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span class="cart-count" id="cart-count" aria-hidden="true" hidden></span>
+        </button>
         <a class="ig-link js-ig" target="_blank" rel="noopener" data-t-attr="aria-label:instagramLabel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ig-icon"/></svg>
         </a>
@@ -183,10 +187,9 @@
         <div class="builder-col">
           <h2 id="builder-title" data-t="builder.title"></h2>
           <p class="builder-intro" data-t="builder.intro"></p>
+          <p class="order-done" id="order-done" hidden><span id="order-done-text"></span> <button class="link-btn" type="button" id="order-done-open" data-t="cart.showOrder"></button></p>
 
           <form id="order-form" novalidate>
-            <p class="form-summary" id="form-summary" role="alert" hidden></p>
-
             <fieldset class="field" id="model-field" hidden>
               <legend><span data-t="builder.modelLabel"></span>: <strong id="model-name"></strong></legend>
               <div class="choices" id="model-choices"></div>
@@ -229,66 +232,9 @@
             </div>
             <p class="total-note" id="total-note"></p>
 
-            <h3 class="contacts-title" data-t="builder.contactsTitle"></h3>
-
-            <div class="field">
-              <label for="f-name" data-t="builder.nameLabel"></label>
-              <input id="f-name" name="name" type="text" autocomplete="name" maxlength="80" required aria-describedby="err-name">
-              <p class="field-error" id="err-name" hidden></p>
-            </div>
-
-            <div class="field">
-              <label for="f-phone" data-t="builder.phoneLabel"></label>
-              <input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7__ ___ __ __" required aria-describedby="hint-phone err-phone">
-              <p class="field-hint" id="hint-phone" data-t="builder.phoneHint"></p>
-              <p class="field-error" id="err-phone" hidden></p>
-            </div>
-
-            <div class="field">
-              <label for="f-city" data-t="builder.cityLabel"></label>
-              <div class="select-wrap"><select id="f-city" name="city" required aria-describedby="err-city"></select></div>
-              <p class="field-error" id="err-city" hidden></p>
-            </div>
-
-            <div class="hp" aria-hidden="true">
-              <label for="f-website">Website</label>
-              <input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off">
-            </div>
-
-            <div class="field">
-              <label class="check" for="f-consent">
-                <input id="f-consent" name="consent" type="checkbox" required aria-describedby="err-consent">
-                <span data-t="builder.consent"></span>
-              </label>
-              <a class="consent-link" href="../privacy.html" data-t="builder.consentLink"></a>
-              <p class="field-error" id="err-consent" hidden></p>
-            </div>
-
-            <button class="btn btn-block" type="submit" id="f-submit" data-t="builder.submit"></button>
-            <p class="pay-note" data-t="builder.payNote"></p>
+            <button class="btn btn-block" type="submit" id="f-submit"></button>
+            <p class="pay-note" data-t="builder.cartNote"></p>
           </form>
-
-          <div class="result" id="result-ok" role="status" tabindex="-1" hidden>
-            <svg class="result-stars" viewBox="0 0 64 40" aria-hidden="true"><use href="#stars"/></svg>
-            <p class="result-title" data-t="builder.successTitle"></p>
-            <p class="result-order" id="result-order"></p>
-            <p class="result-summary" id="result-summary"></p>
-            <p class="result-text" data-t="builder.successText"></p>
-            <a class="btn btn-outline js-order-wa" target="_blank" rel="noopener">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wa-icon"/></svg>
-              <span data-t="builder.successButton"></span>
-            </a>
-            <button class="link-btn result-new" id="result-new" type="button" data-t="builder.newOrder"></button>
-          </div>
-
-          <div class="result result-fail" id="result-fail" role="alert" tabindex="-1" hidden>
-            <p class="result-title" data-t="builder.failTitle"></p>
-            <p class="result-text" data-t="builder.failText"></p>
-            <a class="btn js-order-wa" target="_blank" rel="noopener">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wa-icon"/></svg>
-              <span data-t="builder.successButton"></span>
-            </a>
-          </div>
         </div>
       </div>
     </section>
@@ -329,12 +275,151 @@
           <span data-t="footer.whatsapp"></span>
         </a>
         <a class="footer-link js-ig js-ig-text" target="_blank" rel="noopener"></a>
+        <button class="footer-link link-btn" type="button" id="status-open" data-t="status.link"></button>
         <a class="footer-link" href="../privacy.html" data-t="footer.privacy"></a>
       </div>
       <p class="footer-seller" data-t="footer.seller"></p>
       <p class="footer-copy">© <span id="year">2026</span> Ürker</p>
     </div>
   </footer>
+
+
+  <!-- Корзина → оформление → результат (одна панель: справа на компьютере, во весь экран на телефоне) -->
+  <dialog class="drawer" id="cart" aria-labelledby="cart-title">
+    <div class="drawer-inner">
+      <div class="drawer-head">
+        <button class="drawer-icon is-off" id="cart-back" type="button" data-t-attr="aria-label:cart.back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <h2 class="drawer-title" id="cart-title"></h2>
+        <button class="drawer-icon" id="cart-close" type="button" data-t-attr="aria-label:cart.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="drawer-view" id="view-cart">
+        <ul class="cart-items" id="cart-items"></ul>
+        <div class="cart-empty" id="cart-empty" hidden>
+          <svg class="cart-empty-mark" viewBox="0 0 64 40" aria-hidden="true"><use href="#stars"/></svg>
+          <p data-t="cart.empty"></p>
+          <button class="btn btn-outline" type="button" id="cart-shop" data-t="cart.emptyCta"></button>
+        </div>
+        <div class="drawer-foot" id="cart-foot">
+          <div class="total"><span data-t="cart.subtotal"></span><strong id="cart-total"></strong></div>
+          <p class="total-note" id="cart-note"></p>
+          <button class="btn btn-block" type="button" id="cart-checkout" data-t="cart.checkout"></button>
+          <button class="link-btn cart-more" type="button" id="cart-more" data-t="cart.more"></button>
+        </div>
+      </div>
+
+      <div class="drawer-view" id="view-checkout" hidden>
+        <form id="checkout-form" novalidate>
+          <p class="form-summary" id="form-summary" role="alert" hidden></p>
+          <div class="co-summary" id="co-summary"></div>
+          <h3 class="contacts-title" data-t="builder.contactsTitle"></h3>
+
+          <div class="field">
+            <label for="f-name" data-t="builder.nameLabel"></label>
+            <input id="f-name" name="name" type="text" autocomplete="name" maxlength="80" required aria-describedby="err-name">
+            <p class="field-error" id="err-name" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="f-phone" data-t="builder.phoneLabel"></label>
+            <input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7__ ___ __ __" required aria-describedby="hint-phone err-phone">
+            <p class="field-hint" id="hint-phone" data-t="builder.phoneHint"></p>
+            <p class="field-error" id="err-phone" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="f-city" data-t="builder.cityLabel"></label>
+            <div class="select-wrap"><select id="f-city" name="city" required aria-describedby="err-city"></select></div>
+            <p class="field-error" id="err-city" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="f-address"><span data-t="checkout.addressLabel"></span> <span class="optional" data-t="builder.optional"></span></label>
+            <textarea id="f-address" name="address" rows="2" maxlength="200" autocomplete="street-address" aria-describedby="hint-address"></textarea>
+            <p class="field-hint" id="hint-address" data-t="checkout.addressHint"></p>
+          </div>
+
+          <fieldset class="field pay-field" id="pay-field">
+            <legend data-t="checkout.payTitle"></legend>
+            <div class="pay-options" id="pay-options"></div>
+          </fieldset>
+
+          <div class="hp" aria-hidden="true">
+            <label for="f-website">Website</label>
+            <input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label class="check" for="f-consent">
+              <input id="f-consent" name="consent" type="checkbox" required aria-describedby="err-consent">
+              <span data-t="builder.consent"></span>
+            </label>
+            <a class="consent-link" href="../privacy.html" data-t="builder.consentLink"></a>
+            <p class="field-error" id="err-consent" hidden></p>
+          </div>
+
+
+          <button class="btn btn-block" type="submit" id="co-submit"></button>
+          <p class="pay-note" id="co-note"></p>
+        </form>
+      </div>
+
+      <div class="drawer-view" id="view-result" hidden>
+        <div class="result" id="result-ok" role="status" tabindex="-1" hidden>
+          <svg class="result-stars" viewBox="0 0 64 40" aria-hidden="true"><use href="#stars"/></svg>
+          <p class="result-title" data-t="builder.successTitle"></p>
+          <p class="result-order" id="result-order"></p>
+          <p class="result-summary" id="result-summary"></p>
+          <p class="result-paid" id="result-paid" hidden></p>
+          <button class="btn btn-block result-pay" id="result-pay" type="button" hidden></button>
+          <p class="result-text" data-t="builder.successText"></p>
+          <a class="btn btn-outline js-order-wa" target="_blank" rel="noopener">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wa-icon"/></svg>
+            <span data-t="builder.successButton"></span>
+          </a>
+          <button class="link-btn result-new" id="result-new" type="button" data-t="builder.newOrder"></button>
+        </div>
+
+        <div class="result result-fail" id="result-fail" role="alert" tabindex="-1" hidden>
+          <p class="result-title" data-t="builder.failTitle"></p>
+          <p class="result-text" data-t="builder.failText"></p>
+          <a class="btn js-order-wa" target="_blank" rel="noopener">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#wa-icon"/></svg>
+            <span data-t="builder.successButton"></span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Статус заказа: номер + телефон -->
+  <dialog class="drawer drawer-small" id="status" aria-labelledby="status-title">
+    <div class="drawer-inner">
+      <div class="drawer-head">
+        <span></span>
+        <h2 class="drawer-title" id="status-title" data-t="status.title"></h2>
+        <button class="drawer-icon" id="status-close" type="button" data-t-attr="aria-label:cart.close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="status-form" class="drawer-view" novalidate>
+        <div class="field">
+          <label for="s-id" data-t="status.idLabel"></label>
+          <input id="s-id" name="id" type="text" autocomplete="off" autocapitalize="characters" placeholder="UR-0001" maxlength="12">
+        </div>
+        <div class="field">
+          <label for="s-phone" data-t="builder.phoneLabel"></label>
+          <input id="s-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7__ ___ __ __">
+        </div>
+        <button class="btn btn-block" type="submit" id="s-submit" data-t="status.submit"></button>
+        <div class="status-result" id="status-result" role="status" aria-live="polite"></div>
+      </form>
+    </div>
+  </dialog>
 
   <!-- Нижняя панель заказа (только телефон): видна между первым экраном и конструктором -->
   <div class="buybar" id="buybar" hidden>
@@ -351,10 +436,10 @@
     </div>
   </noscript>
 
-  <script src="../config.js?v=20261129s"></script>
-  <script src="../content.js?v=20261129s"></script>
-  <script src="../art.js?v=20261129s"></script>
-  <script src="../main.js?v=20261129s"></script>
-  <script src="../motion.js?v=20261129s"></script>
+  <script src="../config.js?v=20261129t"></script>
+  <script src="../content.js?v=20261129t"></script>
+  <script src="../art.js?v=20261129t"></script>
+  <script src="../main.js?v=20261129t"></script>
+  <script src="../motion.js?v=20261129t"></script>
 </body>
 </html>

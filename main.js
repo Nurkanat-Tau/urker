@@ -360,7 +360,7 @@
     document.querySelectorAll('.js-ig').forEach(function (a) { a.href = ig; });
     document.querySelectorAll('.js-ig-text').forEach(function (a) { a.textContent = '@' + (CFG.instagram || ''); });
 
-    if (form) { renderBuilder(); refreshMessages(); }
+    if (form) { renderBuilder(); refreshMessages(); renderCartBadge(); renderOrderDone(); if (cartDlg && cartDlg.open) showView(cartDlg.querySelector(".drawer-view:not([hidden])").id.replace("view-", "")); }
     observeReveal();
   }
 
@@ -509,7 +509,8 @@
   })();
 
   var form = $('order-form');
-  var engravingInput, nameInput, phoneInput, citySelect, consentInput, honeypot, submitBtn, summary, okBox, failBox;
+  var checkoutForm = $('checkout-form'), cartDlg = $('cart');
+  var engravingInput, nameInput, phoneInput, citySelect, consentInput, honeypot, submitBtn, summary, okBox, failBox, coSubmit, addressInput;
   var errors = {};
   var sending = false;
   var lastOrder = null;
@@ -605,7 +606,11 @@
     if (submitBtn) submitBtn.textContent = submitLabel();
     saveOrderState();
   }
-  function submitLabel() { return sending ? t.builder.sending : t.builder.submit + ' — ' + money(CFG.price * state.qty); }
+  function submitLabel() { return t.builder.addToCart + ' — ' + money(CFG.price * state.qty); }
+  function checkoutLabel() {
+    if (sending) return t.builder.sending;
+    return (payOnlineChosen() ? t.checkout.submitPay : t.checkout.submit) + ' — ' + money(cartTotal());
+  }
 
   // Маска номера +7 7XX XXX XX XX
   function phoneDigits(value) {
@@ -646,31 +651,50 @@
       if (key) { box.textContent = t.builder.errors[key]; box.hidden = false; p[1].setAttribute('aria-invalid', 'true'); }
       else { box.hidden = true; box.textContent = ''; p[1].removeAttribute('aria-invalid'); }
     });
-    if (!summary.hidden) summary.textContent = t.builder.errors.summary;
-    submitBtn.textContent = submitLabel();
+    if (summary && !summary.hidden) summary.textContent = t.builder.errors.summary;
+    if (submitBtn) submitBtn.textContent = submitLabel();
+    if (coSubmit) coSubmit.textContent = checkoutLabel();
     if (lastOrder) {
       var msg = orderMessage(lastOrder);
       document.querySelectorAll('.js-order-wa').forEach(function (a) { a.href = waLink(msg); });
       $('result-order').textContent = lastOrder.id ? t.builder.orderLabel + ' ' + lastOrder.id : '';
-      // Что именно заказано — одной строкой
+      // Что заказано — по строке на позицию и итог
       var sm = $('result-summary');
-      if (sm) sm.textContent = [modelName(lastOrder.model), colorById(lastOrder.color)[lang], lastOrder.engraving ? '«' + lastOrder.engraving + '»' : (t.builder.summaryNoEngraving || t.builder.noEngraving), lastOrder.qty + ' × ' + money(CFG.price), money(lastOrder.sum)].filter(Boolean).join(' · ');
+      if (sm) {
+        sm.textContent = '';
+        orderItems(lastOrder).forEach(function (it) { sm.appendChild(el('span', 'result-line', itemLine(it) + ' — ' + money(CFG.price * it.qty))); });
+        sm.appendChild(el('strong', 'result-line result-sum', t.cart.subtotal + ': ' + money(lastOrder.sum)));
+      }
+      var paid = $('result-paid'), payBtn = $('result-pay');
+      if (paid) { var pm = lastOrder.paid ? t.checkout.paid : payMsg; paid.hidden = !pm; paid.textContent = pm || ''; }
+      var rt = okBox && okBox.querySelector('.result-text');
+      if (rt) rt.textContent = lastOrder.pay === 'online' ? (lastOrder.paid ? t.checkout.okPaid : t.checkout.okUnpaid) : t.builder.successText;
+      if (payBtn) { payBtn.hidden = !(lastOrder.pay === 'online' && !lastOrder.paid && lastOrder.id && payProvider()); payBtn.textContent = t.checkout.payNow + ' — ' + money(lastOrder.sum); }
     }
   }
 
+  // Позиции заказа (старые сохранённые заказы — одна позиция в полях model/color/…)
+  function orderItems(o) {
+    return o.items && o.items.length ? o.items : [{ model: o.model, color: o.color, engraving: o.engraving, font: o.font, qty: o.qty || 1 }];
+  }
+  // «Классика · Қара · «Айгерім» (Классикалық) × 2»
+  function itemLine(it) {
+    var parts = [modelName(it.model) || 'Ürker Executive', colorById(it.color)[lang]];
+    parts.push(it.engraving ? '«' + it.engraving + '» (' + fontById(it.font)[lang] + ')' : (t.builder.summaryNoEngraving || t.builder.noEngraving));
+    return parts.join(' · ') + ' × ' + it.qty;
+  }
+
   function orderMessage(o) {
-    var c = colorById(o.color), f = fontById(o.font);
     var cityLabel = o.cityIndex > 0 ? t.cities[o.cityIndex - 1] : o.city;
-    return t.builder.waOrder
-      .replace('{order}', o.id ? t.builder.orderLabel + ' ' + o.id : t.builder.noId)
-      .replace('{model}', modelName(o.model) || 'Ürker Executive')
-      .replace('{color}', c[lang])
-      .replace('{engraving}', o.engraving ? '«' + o.engraving + '»' : t.builder.noEngraving)
-      .replace('{font}', o.engraving ? f[lang] : '—')
-      .replace('{qty}', o.qty)
-      .replace('{sum}', money(o.sum))
-      .replace('{name}', o.name)
-      .replace('{city}', cityLabel);
+    var lines = orderItems(o).map(function (it, i) { return (i + 1) + ') ' + itemLine(it) + ' — ' + money(CFG.price * it.qty); });
+    return t.checkout.waHead.replace('{order}', o.id ? t.builder.orderLabel + ' ' + o.id : t.builder.noId) + '\n' +
+      lines.join('\n') + '\n' +
+      t.checkout.waTail
+        .replace('{sum}', money(o.sum))
+        .replace('{name}', o.name)
+        .replace('{city}', cityLabel)
+        .replace('{address}', o.address ? ', ' + o.address : '')
+        .replace('{pay}', o.pay === 'online' ? (o.paid ? t.checkout.waPaid : t.checkout.waPayOnline) : t.checkout.waPayKaspi);
   }
 
   function scriptUrl() {
@@ -691,6 +715,7 @@
     engravingInput = $('f-engraving'); nameInput = $('f-name'); phoneInput = $('f-phone'); citySelect = $('f-city');
     consentInput = $('f-consent'); honeypot = $('f-website'); submitBtn = $('f-submit');
     summary = $('form-summary'); okBox = $('result-ok'); failBox = $('result-fail');
+    coSubmit = $('co-submit'); addressInput = $('f-address');
     engravingInput.value = state.engraving;
 
     engravingInput.addEventListener('input', function () {
@@ -726,83 +751,408 @@
     phoneInput.addEventListener('input', saveContacts); // после форматирования номера (тот обработчик добавлен раньше)
     consentInput.addEventListener('change', function () { if (errors.consent) validate(['consent']); });
 
+    // Конструктор → «В корзину»
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (sending) return;
-      failBox.hidden = true;
-      if (!validate()) {
-        summary.hidden = false; summary.textContent = t.builder.errors.summary;
-        var bad = errors.engraving ? engravingInput : errors.name ? nameInput : errors.phone ? phoneInput : errors.city ? citySelect : consentInput;
-        // по центру экрана — чтобы поле не пряталось под закреплённым макетом
-        bad.focus({ preventScroll: true });
-        bad.scrollIntoView({ block: 'center', behavior: smoothOrAuto() });
+      if (!validate(['engraving'])) {
+        engravingInput.focus({ preventScroll: true });
+        engravingInput.scrollIntoView({ block: 'center', behavior: smoothOrAuto() });
         return;
       }
-      summary.hidden = true;
-
-      var c = colorById(state.color);
-      lastOrder = {
-        id: '', model: state.model, color: state.color, engraving: state.engraving.trim(), font: state.font, qty: state.qty,
-        sum: CFG.price * state.qty, name: nameInput.value.trim().slice(0, 80), city: citySelect.value, cityIndex: citySelect.selectedIndex, phone: phoneInput.value,
-      };
-      if (honeypot.value) { showOk(); return; } // бот — ничего не отправляем
-
-      var payload = {
-        name: lastOrder.name, phone: '+7' + phoneDigits(phoneInput.value), city: lastOrder.city,
-        model: state.model, color: C.ru && c.ru, colorId: c.id, engraving: lastOrder.engraving, font: fontById(state.font).ru,
-        qty: lastOrder.qty, sum: lastOrder.sum, lang: lang, source: source, website: honeypot.value,
-      };
-
-      sending = true; submitBtn.disabled = true; refreshMessages();
-      var controller = 'AbortController' in window ? new AbortController() : null;
-      var timer = setTimeout(function () { if (controller) controller.abort(); }, 15000);
-      var url = scriptUrl();
-      var request = url
-        ? fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), signal: controller ? controller.signal : undefined })
-            .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-        : Promise.reject(new Error('appsScriptUrl не указан в config.js'));
-
-      request.then(function (data) {
-        if (!data || data.ok !== true) throw new Error((data && data.error) || 'bad response');
-        lastOrder.id = data.id || '';
-        showOk();
-      }).catch(function (err) {
-        if (window.console) console.warn('Заказ не записан в таблицу:', err);
-        showFail();
-      }).then(function () { clearTimeout(timer); sending = false; submitBtn.disabled = false; refreshMessages(); });
+      var item = { product: 'executive', model: state.model, color: state.color, engraving: state.engraving.replace(/\s+/g, ' ').trim(), font: state.font, qty: state.qty };
+      if (!addToCart(item)) { openCart('cart'); return; } // корзина заполнена
+      flyToCart(function () {
+        // конструктор готов к следующему ежедневнику
+        state.engraving = ''; engravingInput.value = ''; state.qty = 1; updatePreview();
+        openCart('cart');
+      });
     });
   }
 
-  // Заказ отправлен — помним его в этой вкладке: вернулись из WhatsApp — снова видно «Спасибо», а не пустую форму (и нет повторного заказа)
-  var DONE_KEY = 'urker-done', DONE_TTL = 6 * 3600 * 1000;
-  function showOk() {
-    form.hidden = true; failBox.hidden = true; okBox.hidden = false;
-    try { sessionStorage.setItem(DONE_KEY, JSON.stringify({ o: lastOrder, at: Date.now() })); } catch (e) {}
-    refreshMessages(); okBox.focus(); openWhatsApp();
+  /* ---------- Корзина: хранится в браузере (localStorage), общая для / и /ru/ ---------- */
+  var CART_KEY = 'urker-cart', MAX_CART = 20;
+  var cart = loadCart();
+  function loadCart() {
+    try {
+      var c = JSON.parse(localStorage.getItem(CART_KEY) || 'null');
+      if (c && Array.isArray(c.items)) return c.items.filter(validItem);
+    } catch (e) { /* ничего */ }
+    return [];
   }
+  function validItem(it) {
+    return !!it && colorById(it.color).id === it.color && (!MODELS.length || MODELS.some(function (m) { return m.id === it.model; })) &&
+      it.qty >= 1 && it.qty <= MAX_QTY && ENGRAVING_OK.test(it.engraving || '');
+  }
+  function saveCart() {
+    try { localStorage.setItem(CART_KEY, JSON.stringify({ v: 1, items: cart, at: Date.now() })); } catch (e) { /* Instagram может запрещать */ }
+    renderCartBadge();
+  }
+  function cartCount() { return cart.reduce(function (s, it) { return s + it.qty; }, 0); }
+  function cartTotal() { return CFG.price * cartCount(); }
+  function sameItem(a, b) {
+    return a.model === b.model && a.color === b.color && (a.engraving || '') === (b.engraving || '') && (!a.engraving || a.font === b.font);
+  }
+  function addToCart(item) {
+    var room = MAX_CART - cartCount();
+    if (room <= 0) return false;
+    item.qty = Math.min(item.qty, room);
+    var same = cart.filter(function (x) { return sameItem(x, item); })[0];
+    if (same) same.qty = Math.min(MAX_QTY, same.qty + item.qty); else cart.push(item);
+    saveCart();
+    return true;
+  }
+  function renderCartBadge() {
+    if (!t.cart) return;
+    var n = cartCount(), b = $('cart-count'), btn = $('cart-open');
+    if (b) { b.textContent = n; b.hidden = n === 0; }
+    if (btn) btn.setAttribute('aria-label', t.cart.open + (n ? ' (' + n + ')' : ''));
+    // Нижняя панель на телефоне: есть покупки — ведёт в корзину
+    var bb = document.querySelector('.buybar-order');
+    if (bb) {
+      var label = bb.querySelector('span:first-child'), price = bb.querySelector('.buybar-price');
+      if (label) label.textContent = n ? t.cart.title + ' · ' + n : t.hero.ctaShort;
+      if (price) price.textContent = money(n ? cartTotal() : CFG.price);
+    }
+  }
+
+  function renderCart() {
+    var list = $('cart-items'); if (!list) return;
+    list.textContent = '';
+    cart.forEach(function (it, i) {
+      var li = el('li', 'cart-item');
+      var art = el('span', 'cart-art studio'); art.setAttribute('aria-hidden', 'true');
+      art.innerHTML = ART.hero({ model: it.model, color: colorById(it.color).hex, text: it.engraving, font: fontById(it.font).css, lite: true });
+      var info = el('div', 'cart-info');
+      info.appendChild(el('p', 'cart-name', (modelName(it.model) || 'Ürker Executive') + ' · ' + colorById(it.color)[lang]));
+      info.appendChild(el('p', 'cart-engr', it.engraving ? '«' + it.engraving + '» · ' + fontById(it.font)[lang] : (t.builder.summaryNoEngraving || t.builder.noEngraving)));
+      var row = el('div', 'cart-row');
+      var qty = el('div', 'qty qty-sm'); qty.setAttribute('role', 'group'); qty.setAttribute('aria-label', t.builder.qtyLabel);
+      var minus = el('button', 'qty-btn', '−'); minus.type = 'button'; minus.setAttribute('aria-label', t.builder.qtyMinus);
+      var val = el('output', null, String(it.qty));
+      var plus = el('button', 'qty-btn', '+'); plus.type = 'button'; plus.setAttribute('aria-label', t.builder.qtyPlus);
+      plus.disabled = it.qty >= MAX_QTY || cartCount() >= MAX_CART;
+      minus.addEventListener('click', function () { setQty(i, it.qty - 1); });
+      plus.addEventListener('click', function () { setQty(i, it.qty + 1); });
+      qty.appendChild(minus); qty.appendChild(val); qty.appendChild(plus);
+      row.appendChild(qty);
+      row.appendChild(el('span', 'cart-price', money(CFG.price * it.qty)));
+      info.appendChild(row);
+      var acts = el('div', 'cart-acts');
+      var edit = el('button', 'link-btn', t.cart.edit); edit.type = 'button';
+      edit.addEventListener('click', function () { editItem(i); });
+      var rm = el('button', 'link-btn', t.cart.remove); rm.type = 'button';
+      rm.addEventListener('click', function () { removeItem(i); });
+      acts.appendChild(edit); acts.appendChild(rm); info.appendChild(acts);
+      li.appendChild(art); li.appendChild(info); list.appendChild(li);
+    });
+    var empty = cart.length === 0;
+    $('cart-empty').hidden = !empty; $('cart-foot').hidden = empty; list.hidden = empty;
+    $('cart-total').textContent = money(cartTotal());
+    $('cart-note').textContent = cartCount() >= MAX_CART ? t.cart.full : fill(t.builder.readyNote || '');
+  }
+  function setQty(i, q) {
+    if (!cart[i]) return;
+    if (q < 1) { removeItem(i); return; }
+    var max = Math.min(MAX_QTY, cart[i].qty + (MAX_CART - cartCount()));
+    cart[i].qty = Math.min(q, max);
+    saveCart(); renderCart(); refreshMessages();
+    var btns = document.querySelectorAll('#cart-items .cart-item')[i]; if (btns) { var b = btns.querySelector(q > 1 ? '.qty-btn:last-child' : '.qty-btn'); if (b && !b.disabled) b.focus(); }
+  }
+  function removeItem(i) {
+    cart.splice(i, 1); saveCart(); renderCart(); refreshMessages();
+    var next = document.querySelector('#cart-items .link-btn') || $('cart-shop'); if (next) next.focus();
+  }
+  // «Изменить»: позиция возвращается в конструктор
+  function editItem(i) {
+    var it = cart[i]; if (!it) return;
+    cart.splice(i, 1); saveCart();
+    state.model = it.model; state.color = it.color; state.engraving = it.engraving || ''; state.font = it.font; state.qty = it.qty;
+    engravingInput.value = state.engraving;
+    renderBuilder();
+    closeCart();
+    $('order').scrollIntoView({ behavior: smoothOrAuto() });
+    engravingInput.focus({ preventScroll: true });
+  }
+
+  // Ежедневник «улетает» в корзину
+  function flyToCart(done) {
+    var from = $('preview'), to = $('cart-open');
+    if (!from || !to || !from.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
+    var a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+    if (!a.width || !b.width) { done(); return; }
+    var ghost = from.cloneNode(true); ghost.removeAttribute('id'); ghost.removeAttribute('role'); ghost.className = 'preview fly-ghost'; ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.cssText = 'position:fixed;left:' + a.left + 'px;top:' + a.top + 'px;width:' + a.width + 'px;height:' + a.height + 'px;max-width:none;z-index:60;pointer-events:none;margin:0';
+    document.body.appendChild(ghost);
+    var dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    var anim = ghost.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.06)', opacity: .35 },
+    ], { duration: 620, easing: 'cubic-bezier(.55,0,.2,1)' });
+    var finished = false;
+    var end = function () { if (finished) return; finished = true; ghost.remove(); to.classList.remove('bump'); void to.offsetWidth; to.classList.add('bump'); done(); };
+    anim.onfinish = end; setTimeout(end, 900);
+  }
+
+  /* ---------- Панель: корзина → оформление → результат ---------- */
+  function showView(v) {
+    ['cart', 'checkout', 'result'].forEach(function (k) { var n = $('view-' + k); if (n) n.hidden = k !== v; });
+    $('cart-title').textContent = v === 'checkout' ? t.checkout.title : v === 'result' ? t.checkout.resultTitle : t.cart.title;
+    $('cart-back').classList.toggle('is-off', v !== 'checkout');
+    if (v === 'cart') renderCart();
+    if (v === 'checkout') renderCheckout();
+    if (v === 'result' && lastOrder) { okBox.hidden = false; failBox.hidden = true; refreshMessages(); }
+    var inner = cartDlg && cartDlg.querySelector('.drawer-inner'); if (inner) inner.scrollTop = 0;
+  }
+  function openCart(v) {
+    if (!cartDlg) return;
+    showView(v || 'cart');
+    if (!cartDlg.open) { if (cartDlg.showModal) cartDlg.showModal(); else cartDlg.setAttribute('open', ''); }
+  }
+  function closeCart() {
+    if (!cartDlg || !cartDlg.open) return;
+    if (cartDlg.close) cartDlg.close(); else cartDlg.removeAttribute('open');
+  }
+
+  /* ---------- Оформление ---------- */
+  function renderCheckout() {
+    var box = $('co-summary'); if (!box) return;
+    box.textContent = '';
+    cart.forEach(function (it) {
+      var row = el('div', 'co-line');
+      row.appendChild(el('span', null, itemLine(it)));
+      row.appendChild(el('span', 'co-price', money(CFG.price * it.qty)));
+      box.appendChild(row);
+    });
+    var tot = el('div', 'co-line co-total'); tot.appendChild(el('span', null, t.cart.subtotal)); tot.appendChild(el('strong', null, money(cartTotal()))); box.appendChild(tot);
+    renderPayOptions();
+    refreshMessages();
+  }
+
+  // Оплата: '' — Kaspi после подтверждения (без договора); 'cloudpayments' — окно оплаты провайдера (нужны ключи в config.js)
+  function payProvider() {
+    if (isLocal && params.has('testPay')) return 'test';
+    var p = CFG.payment || {};
+    return p.provider === 'cloudpayments' && p.publicId ? 'cloudpayments' : '';
+  }
+  var payChoice = '';
+  function payOnlineChosen() { return !!payProvider() && payChoice === 'online'; }
+  function renderPayOptions() {
+    var box = $('pay-options'); if (!box) return;
+    box.textContent = '';
+    var opts = [['kaspi', t.checkout.payKaspi, t.checkout.payKaspiNote]];
+    if (payProvider()) { opts.unshift(['online', t.checkout.payOnline, t.checkout.payOnlineNote]); if (!payChoice) payChoice = 'online'; }
+    else payChoice = 'kaspi';
+    opts.forEach(function (o) {
+      var label = el('label', 'pay-opt');
+      var input = document.createElement('input'); input.type = 'radio'; input.name = 'pay'; input.value = o[0]; input.checked = payChoice === o[0];
+      input.addEventListener('change', function () { payChoice = o[0]; refreshMessages(); payNote(); });
+      var txt = el('span', 'pay-opt-text'); txt.appendChild(el('strong', null, o[1])); txt.appendChild(el('span', null, o[2]));
+      label.appendChild(input); label.appendChild(txt); box.appendChild(label);
+    });
+    payNote();
+  }
+  function payNote() { var n = $('co-note'); if (n) n.textContent = payOnlineChosen() ? t.checkout.payOnlineFoot : t.builder.payNote; }
+
+  function post(payload, ms) {
+    var url = scriptUrl();
+    if (!url) return Promise.reject(new Error('appsScriptUrl не указан в config.js'));
+    var controller = 'AbortController' in window ? new AbortController() : null;
+    var timer = setTimeout(function () { if (controller) controller.abort(); }, ms || 15000);
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), signal: controller ? controller.signal : undefined })
+      .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); },
+            function (err) { clearTimeout(timer); throw err; });
+  }
+
+  if (checkoutForm) checkoutForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (sending) return;
+    if (!cart.length) { showView('cart'); return; }
+    if (!validate(['name', 'phone', 'city', 'consent'])) {
+      summary.hidden = false; summary.textContent = t.builder.errors.summary;
+      var bad = errors.name ? nameInput : errors.phone ? phoneInput : errors.city ? citySelect : consentInput;
+      bad.focus({ preventScroll: true });
+      bad.scrollIntoView({ block: 'center', behavior: smoothOrAuto() });
+      return;
+    }
+    summary.hidden = true;
+    var items = cart.map(function (it) { return { product: it.product || 'executive', model: it.model, color: it.color, engraving: (it.engraving || '').trim(), font: it.font, qty: it.qty }; });
+    lastOrder = {
+      id: '', items: items, sum: cartTotal(), name: nameInput.value.trim().slice(0, 80), city: citySelect.value, cityIndex: citySelect.selectedIndex,
+      phone: phoneInput.value, address: addressInput.value.replace(/\s+/g, ' ').trim().slice(0, 200), pay: payOnlineChosen() ? 'online' : 'kaspi', paid: false,
+    };
+    payMsg = '';
+    if (honeypot.value) { orderPlaced(); return; } // бот — ничего не отправляем
+
+    var payload = {
+      kind: 'order', v: 2, name: lastOrder.name, phone: '+7' + phoneDigits(phoneInput.value), city: lastOrder.city, address: lastOrder.address,
+      items: items.map(function (it) { return { product: it.product, model: it.model, colorId: it.color, engraving: it.engraving, font: it.engraving ? fontById(it.font).ru : '', qty: it.qty }; }),
+      sum: lastOrder.sum, pay: lastOrder.pay, lang: lang, source: source, website: honeypot.value,
+    };
+    sending = true; coSubmit.disabled = true; refreshMessages();
+    post(payload, 15000).then(function (data) {
+      if (!data || data.ok !== true) throw new Error((data && data.error) || 'bad response');
+      lastOrder.id = data.id || '';
+      if (data.sum) lastOrder.sum = data.sum; // сумма — как посчитал сервер
+      orderPlaced();
+    }).catch(function (err) {
+      if (window.console) console.warn('Заказ не записан в таблицу:', err);
+      showFail();
+    }).then(function () { sending = false; coSubmit.disabled = false; refreshMessages(); });
+  });
+
+  // Заказ принят: корзина пустеет; онлайн — сразу окно оплаты, иначе — WhatsApp для подтверждения
+  function orderPlaced() {
+    cart = []; saveCart();
+    if (lastOrder.pay === 'online' && lastOrder.id) { showOk(false); startPayment(); }
+    else showOk(true);
+  }
+
+  // Заказ помним в этой вкладке: вернулись из WhatsApp или окна оплаты — видно «Спасибо», а не пустую форму
+  var DONE_KEY = 'urker-done', DONE_TTL = 6 * 3600 * 1000;
+  function remember() { try { sessionStorage.setItem(DONE_KEY, JSON.stringify({ o: lastOrder, at: Date.now() })); } catch (e) { /* ничего */ } }
+  function showOk(openWa) {
+    openCart('result');
+    okBox.hidden = false; failBox.hidden = true;
+    remember(); refreshMessages(); renderOrderDone();
+    okBox.focus();
+    if (openWa) openWhatsApp();
+  }
+  function showFail() {
+    openCart('result');
+    okBox.hidden = true; failBox.hidden = false;
+    refreshMessages(); failBox.focus(); openWhatsApp();
+  }
+  function renderOrderDone() {
+    var b = $('order-done'); if (!b || !t.cart) return;
+    var on = !!(lastOrder && lastOrder.id);
+    b.hidden = !on;
+    if (on) $('order-done-text').textContent = t.cart.doneText.replace('{id}', lastOrder.id);
+  }
+
+  /* ---------- Оплата в окне провайдера (данные карты сайт не видит) ---------- */
+  var payMsg = '';
+  var cpLoading = null;
+  function loadCloudPayments() {
+    if (window.cp && window.cp.CloudPayments) return Promise.resolve();
+    if (cpLoading) return cpLoading;
+    cpLoading = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'https://widget.cloudpayments.ru/bundles/cloudpayments.js';
+      s.onload = resolve; s.onerror = function () { cpLoading = null; reject(new Error('widget')); };
+      document.head.appendChild(s);
+    });
+    return cpLoading;
+  }
+  function payWidget(o) {
+    var prov = payProvider();
+    // localhost: ?testPay=ok | cancel | fail — без настоящего окна оплаты
+    if (prov === 'test') return new Promise(function (r) { setTimeout(function () { r(params.get('testPay') || 'ok'); }, 300); }).then(function (m) { return m === 'ok' ? 'success' : m; });
+    return loadCloudPayments().then(function () {
+      var w = new window.cp.CloudPayments();
+      return w.start({
+        publicTerminalId: CFG.payment.publicId, paymentSchema: 'Single', amount: o.sum, currency: 'KZT',
+        externalId: o.id, description: 'Ürker · ' + t.builder.orderLabel + ' ' + o.id, culture: 'ru-RU', skin: 'modern',
+        userInfo: { phone: '+7' + phoneDigits(o.phone) },
+      });
+    }).then(function (r) {
+      if (r && r.status === 'success') return 'success';
+      if (r && (r.type === 'cancel' || r.status === 'cancel')) return 'cancel';
+      return 'fail';
+    });
+  }
+  function startPayment() {
+    var o = lastOrder; if (!o || !o.id || o.paid) return;
+    var btn = $('result-pay'); if (btn) btn.disabled = true;
+    payMsg = '';
+    payWidget(o).then(function (res) {
+      if (res === 'success') {
+        // Оплату подтверждает сервер (запрос к провайдеру по номеру заказа), а не браузер
+        return post({ kind: 'paid', id: o.id, phone: '+7' + phoneDigits(o.phone) }, 20000).then(function (d) {
+          if (d && d.ok && d.paid) { o.paid = true; remember(); }
+          else payMsg = t.checkout.payCheckLater;
+        }, function () { payMsg = t.checkout.payCheckLater; });
+      }
+      if (res === 'fail') payMsg = t.checkout.payFailed;
+      if (res === 'cancel') payMsg = t.checkout.payCancelled;
+    }).catch(function () { payMsg = t.checkout.payFailed; }).then(function () {
+      if (btn) btn.disabled = false;
+      refreshMessages();
+    });
+  }
+
+  if (cartDlg) {
+    $('cart-open').addEventListener('click', function () { openCart(lastOrder && lastOrder.id && !cart.length ? 'result' : 'cart'); });
+    $('cart-close').addEventListener('click', closeCart);
+    $('cart-back').addEventListener('click', function () { showView('cart'); });
+    cartDlg.addEventListener('click', function (e) { if (e.target === cartDlg) closeCart(); }); // нажатие мимо панели
+    $('cart-checkout').addEventListener('click', function () {
+      showView('checkout');
+      var first = !nameInput.value ? nameInput : !phoneDigits(phoneInput.value) ? phoneInput : coSubmit;
+      first.focus({ preventScroll: true });
+    });
+    var toBuilder = function () { closeCart(); $('order').scrollIntoView({ behavior: smoothOrAuto() }); };
+    $('cart-more').addEventListener('click', toBuilder);
+    $('cart-shop').addEventListener('click', toBuilder);
+    var payBtn = $('result-pay'); if (payBtn) payBtn.addEventListener('click', startPayment);
+    var doneOpen = $('order-done-open'); if (doneOpen) doneOpen.addEventListener('click', function () { openCart('result'); });
+    // В другой вкладке изменили корзину
+    window.addEventListener('storage', function (e) {
+      if (e.key !== CART_KEY) return;
+      cart = loadCart(); renderCartBadge();
+      if (cartDlg.open && !$('view-cart').hidden) renderCart();
+    });
+    var bb = document.querySelector('.buybar-order');
+    if (bb) bb.addEventListener('click', function (e) { if (cartCount()) { e.preventDefault(); openCart('cart'); } });
+  }
+
   if (form) {
     try {
       var done = JSON.parse(sessionStorage.getItem(DONE_KEY) || 'null');
-      if (done && done.o && Date.now() - done.at < DONE_TTL) {
-        lastOrder = done.o; form.hidden = true; okBox.hidden = false; refreshMessages();
-      } else if (done) sessionStorage.removeItem(DONE_KEY);
-    } catch (e) {}
+      if (done && done.o && Date.now() - done.at < DONE_TTL) lastOrder = done.o;
+      else if (done) sessionStorage.removeItem(DONE_KEY);
+    } catch (e) { /* ничего */ }
     var again = $('result-new');
     if (again) again.addEventListener('click', function () {
-      try { sessionStorage.removeItem(DONE_KEY); } catch (e) {}
-      // контакты — как в прошлом заказе (после возврата из WhatsApp поля пустые)
-      var prev = lastOrder || {};
-      if (!nameInput.value && prev.name) nameInput.value = prev.name;
-      if (!phoneInput.value && prev.phone) phoneInput.value = prev.phone;
-      if (citySelect.selectedIndex < 1 && prev.cityIndex > 0) citySelect.selectedIndex = prev.cityIndex;
-      lastOrder = null; okBox.hidden = true; failBox.hidden = true; form.hidden = false;
+      try { sessionStorage.removeItem(DONE_KEY); } catch (e) { /* ничего */ }
+      lastOrder = null; payMsg = ''; renderOrderDone();
+      closeCart();
       $('order').scrollIntoView({ behavior: smoothOrAuto() });
       engravingInput.focus({ preventScroll: true });
     });
   }
-  function showFail() {
-    failBox.hidden = false; refreshMessages(); failBox.focus(); openWhatsApp();
-  }
+
+  /* ---------- Статус заказа: номер + телефон ---------- */
+  (function statusCheck() {
+    var dlg = $('status'), openBtn = $('status-open'), f = $('status-form');
+    if (!dlg || !openBtn || !f || !dlg.showModal) { if (openBtn) openBtn.hidden = true; return; }
+    var sid = $('s-id'), sp = $('s-phone'), out = $('status-result'), btn = $('s-submit');
+    openBtn.addEventListener('click', function () {
+      out.textContent = '';
+      if (lastOrder && lastOrder.id && !sid.value) { sid.value = lastOrder.id; sp.value = lastOrder.phone || ''; }
+      dlg.showModal();
+    });
+    $('status-close').addEventListener('click', function () { dlg.close(); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    sp.addEventListener('focus', function () { if (!sp.value) sp.value = '+7 '; });
+    sp.addEventListener('input', function () { sp.value = formatPhone(phoneDigits(sp.value)); });
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var id = sid.value.trim().toUpperCase().replace(/\s+/g, '');
+      if (/^\d+$/.test(id)) id = 'UR-' + ('0000' + id).slice(-4);
+      var d = phoneDigits(sp.value);
+      if (!/^UR-\d{4,}$/.test(id) || !/^7\d{9}$/.test(d)) { out.textContent = t.status.invalid; return; }
+      out.textContent = t.builder.sending; btn.disabled = true;
+      post({ kind: 'status', id: id, phone: '+7' + d }, 15000).then(function (r) {
+        if (!r || !r.ok) { out.textContent = t.status.notFound; return; }
+        out.textContent = '';
+        [[t.status.order, r.id], [t.status.state, (t.status.names || {})[r.status] || r.status], [t.status.payment, r.paid ? t.status.paid : t.status.unpaid],
+         [t.cart.subtotal, r.sum ? money(r.sum) : ''], [t.status.date, r.date]].forEach(function (p) {
+          if (!p[1]) return;
+          var row = el('p', 'status-row'); row.appendChild(el('span', null, p[0])); row.appendChild(el('strong', null, String(p[1]))); out.appendChild(row);
+        });
+      }).catch(function () { out.textContent = t.status.error; }).then(function () { btn.disabled = false; });
+    });
+  })();
 
   /* ---------- Шапка, плавающая кнопка, появление блоков ---------- */
 

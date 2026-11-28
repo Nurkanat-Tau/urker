@@ -105,6 +105,8 @@ window.URKER_CONTENT = {
       engravingPlaceholder: 'Мысалы: Айгерім', // TODO: проверить носителем
       examplesLabel: 'Байқап көріңіз:', // TODO: проверить носителем
       newOrder: 'Тағы бір тапсырыс беру', // TODO: проверить носителем
+      zoom: 'Үлкейтіп көру', // TODO: проверить носителем
+      close: 'Жабу', // TODO: проверить носителем
       examples: ['Айгерім', 'Д. Әлімов', 'A.N.', 'Ұстазыма'], // TODO: проверить носителем
       fontLabel: 'Қаріп', // TODO: проверить носителем
       qtyLabel: 'Саны', // TODO: проверить носителем
@@ -289,6 +291,8 @@ window.URKER_CONTENT = {
       engravingPlaceholder: 'Например: Айгерім',
       examplesLabel: 'Попробуйте:',
       newOrder: 'Оформить ещё один заказ',
+      zoom: 'Посмотреть крупно',
+      close: 'Закрыть',
       examples: ['Айгерім', 'Д. Алимов', 'A.N.', 'Любимому учителю'],
       fontLabel: 'Шрифт',
       qtyLabel: 'Количество',

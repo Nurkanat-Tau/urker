@@ -465,6 +465,20 @@
 
   /* ---------- Конструктор ---------- */
 
+  // Макет крупно: гравировку на маленькой обложке плохо видно
+  (function zoomPreview() {
+    var open = $('zoom-open'), dlg = $('zoom');
+    if (!open || !dlg || typeof dlg.showModal !== 'function') { if (open) open.hidden = true; return; }
+    open.addEventListener('click', function () {
+      var c = colorById(state.color), f = fontById(state.font);
+      $('zoom-art').innerHTML = ART.hero({ model: state.model, color: c.hex, text: state.engraving, font: f.css });
+      $('zoom-caption').textContent = [modelName(state.model), c[lang], state.engraving ? '«' + state.engraving + '» · ' + f[lang] : ''].filter(Boolean).join(' · ');
+      dlg.showModal();
+    });
+    $('zoom-close').addEventListener('click', function () { dlg.close(); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); }); // нажатие мимо — закрыть
+  })();
+
   // Телефон: на контактах большой макет сворачивается в узкую полоску (место для полей и клавиатуры)
   (function miniPreview() {
     var col = document.querySelector('.preview-col'), mark = document.querySelector('.contacts-title');

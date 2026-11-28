@@ -845,3 +845,4 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .my-order span { color: var(--text-soft); font-size: 13px; }
 /* Карточка товара: «Ссылка скопирована» */
 .product-note { min-height: 1.2em; margin: -12px 0 12px; font-size: 13px; color: var(--brass-light); }
+.product-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border: 1px solid var(--brass); color: var(--brass-light); font-size: 11px; letter-spacing: .06em; vertical-align: 1px; }

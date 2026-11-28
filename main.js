@@ -70,6 +70,15 @@
 
   // Незаполненные заглушки [ ... ]: в обычном режиме такие строки прячем целиком,
   // в режиме ?draft=1 — показываем и подсвечиваем.
+  // Ориентировочные даты готовности: сегодня + readyWeeks из config.js (например, «20–27 декабря»)
+  function readyDates() {
+    // Названия месяцев — из content.js: в браузерах часто нет казахских (выходит «M12»)
+    var w = CFG.readyWeeks, m = t.months; if (!w || !w.length || !m || m.length !== 12) return '';
+    var a = new Date(), b = new Date(); a.setDate(a.getDate() + w[0] * 7); b.setDate(b.getDate() + (w[1] || w[0]) * 7);
+    return a.getMonth() === b.getMonth() ? a.getDate() + '–' + b.getDate() + ' ' + m[b.getMonth()]
+      : a.getDate() + ' ' + m[a.getMonth()] + ' – ' + b.getDate() + ' ' + m[b.getMonth()];
+  }
+  function readyLine() { var d = readyDates(); var base = fill(t.builder.readyNote || ''); return d && t.builder.readyDates ? base + ' · ' + t.builder.readyDates.replace('{dates}', d) : base; }
   function hasGap(s) { return !isDraft && /\[[^\]]*\]/.test(fill(s)); }
 
   function setText(node, text) {
@@ -614,7 +623,7 @@
     $('qty-plus').disabled = state.qty >= MAX_QTY;
     $('qty-more').hidden = state.qty < MAX_QTY;
     $('total').textContent = money(CFG.price * state.qty);
-    var note = $('total-note'); if (note) note.textContent = fill(t.builder.readyNote || '');
+    var note = $('total-note'); if (note) note.textContent = readyLine();
     if (submitBtn) submitBtn.textContent = submitLabel();
     saveOrderState();
   }
@@ -860,7 +869,7 @@
     var empty = cart.length === 0;
     $('cart-empty').hidden = !empty; $('cart-foot').hidden = empty; list.hidden = empty;
     $('cart-total').textContent = money(cartTotal());
-    $('cart-note').textContent = cartCount() >= MAX_CART ? t.cart.full : fill(t.builder.readyNote || '');
+    $('cart-note').textContent = cartCount() >= MAX_CART ? t.cart.full : readyLine();
   }
   function setQty(i, q) {
     if (!cart[i]) return;
@@ -964,7 +973,7 @@
     var f = $('product-features'); f.textContent = '';
     (t.features.items || []).forEach(function (it) { var li = el('li'); li.appendChild(el('strong', null, it.title)); li.appendChild(el('span', null, it.text)); f.appendChild(li); });
     var facts = $('product-facts'); facts.textContent = '';
-    [fill(t.builder.readyNote || ''), t.builder.payNote].forEach(function (s) { if (s && !hasGap(s)) facts.appendChild(el('li', null, s)); });
+    [readyLine(), t.builder.payNote].forEach(function (s) { if (s && !hasGap(s)) facts.appendChild(el('li', null, s)); });
     var inCart = cart.some(function (x) { return x.model === product.model && x.color === product.color && !x.engraving; });
     var add = $('product-add');
     add.textContent = inCart ? t.product.inCart : t.builder.addToCart + ' — ' + money(CFG.price);
@@ -1128,7 +1137,12 @@
       sum: lastOrder.sum, pay: lastOrder.pay, lang: lang, source: source, website: honeypot.value,
     };
     sending = true; coSubmit.disabled = true; refreshMessages();
-    post(payload, 15000).then(function (data) {
+    // сервер занят (очередь заказов) — одна повторная попытка через 2 с
+    var send = function () { return post(payload, 15000); };
+    send().then(function (data) {
+      if (data && data.ok !== true && data.error === 'busy') return new Promise(function (r) { setTimeout(r, 2000); }).then(send);
+      return data;
+    }).then(function (data) {
       if (!data || data.ok !== true) throw new Error((data && data.error) || 'bad response');
       lastOrder.id = data.id || '';
       if (data.sum) lastOrder.sum = data.sum; // сумма — как посчитал сервер

@@ -774,3 +774,21 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .link-btn:hover { color: var(--brass-light); }
 .order-done .link-btn { color: var(--brass-light); padding: 0; }
 .drawer-icon.is-off { visibility: hidden; } /* «назад» скрыта, но держит место — заголовок по центру */
+
+/* Быстро в корзину из карточки модели */
+.model-actions-end { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.quick-add { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; color: var(--text); background: transparent; border: 1px solid var(--field); cursor: pointer; transition: border-color .2s, color .2s, background-color .2s; }
+.quick-add svg { width: 22px; height: 22px; }
+.quick-add:hover { border-color: var(--brass); color: var(--brass-light); }
+.quick-add:active { transform: scale(.96); }
+
+/* Сообщение «Добавлено в корзину» */
+.toast { position: fixed; left: 50%; top: 70px; z-index: 40; translate: -50% 0; display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 2 * var(--gutter)); padding: 10px 12px 10px 18px; background: #F4EFE6; color: #121212; box-shadow: 0 14px 40px rgba(0, 0, 0, .45); font-size: 14px; }
+.toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast .toast-btn { color: #121212; font-weight: 500; white-space: nowrap; }
+.toast.is-in { animation: toast-in .35s var(--ease-out) both; }
+.toast.is-out { animation: toast-out .3s ease both; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(-8px); } }
+@media (min-width: 1024px) { .toast { top: 92px; } }
+@media (prefers-reduced-motion: reduce) { .toast.is-in, .toast.is-out { animation: none; } }

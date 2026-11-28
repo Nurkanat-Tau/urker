@@ -182,7 +182,10 @@
       var like = el('button', 'like-btn'); like.type = 'button';
       like.innerHTML = checkIcon(); var likeText = el('span', null, t.models.like); like.appendChild(likeText);
       var pick = el('a', 'model-order', t.models.order); pick.href = '#order';
-      actions.appendChild(like); actions.appendChild(pick); body.appendChild(actions);
+      // сразу в корзину (без гравировки — её можно добавить потом через «Изменить»)
+      var quick = el('button', 'quick-add'); quick.type = 'button'; quick.innerHTML = bagIcon();
+      var right = el('div', 'model-actions-end'); right.appendChild(pick); right.appendChild(quick);
+      actions.appendChild(like); actions.appendChild(right); body.appendChild(actions);
       card.appendChild(body); grid.appendChild(card);
 
       function show(colorId, animate) {
@@ -204,6 +207,7 @@
         var on = !!mine.colors[shown];
         like.setAttribute('aria-pressed', on ? 'true' : 'false');
         like.setAttribute('aria-label', t.models.like + ': ' + txt.name + ', ' + colorById(shown)[lang]);
+        quick.setAttribute('aria-label', t.builder.addToCart + ': ' + txt.name + ', ' + colorById(shown)[lang]); quick.title = t.builder.addToCart;
         card.classList.toggle('is-liked', Object.keys(mine.colors).some(function (k) { return mine.colors[k]; }));
       }
       like.addEventListener('click', function () {
@@ -211,6 +215,10 @@
         mine.colors[shown] = on;
         sendVote(m.id, shown, on); saveLikes(); refresh();
         if (on) { sayThanks(); burst(like); }
+      });
+      quick.addEventListener('click', function () {
+        if (!addToCart({ product: 'executive', model: m.id, color: shown, engraving: '', font: C.engravingFonts[0].id, qty: 1 })) { openCart('cart'); return; }
+        flyToCart(function () { toast(t.cart.added + ': ' + txt.name + ', ' + colorById(shown)[lang]); }, art);
       });
       pick.addEventListener('click', function () {
         ['model', 'color'].forEach(function (name) {
@@ -875,8 +883,8 @@
   }
 
   // Ежедневник «улетает» в корзину
-  function flyToCart(done) {
-    var from = $('preview'), to = $('cart-open');
+  function flyToCart(done, fromEl) {
+    var from = fromEl || $('preview'), to = $('cart-open');
     if (!from || !to || !from.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
     var a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
     if (!a.width || !b.width) { done(); return; }
@@ -891,6 +899,19 @@
     var finished = false;
     var end = function () { if (finished) return; finished = true; ghost.remove(); to.classList.remove('bump'); void to.offsetWidth; to.classList.add('bump'); done(); };
     anim.onfinish = end; setTimeout(end, 900);
+  }
+
+  // Короткое сообщение внизу экрана (и для экранного диктора): «Добавлено в корзину · Открыть»
+  var toastTimer = 0;
+  function toast(msg) {
+    var box = $('toast'); if (!box) return;
+    box.querySelector('.toast-text').textContent = msg;
+    box.hidden = false; box.classList.remove('is-out'); void box.offsetWidth; box.classList.add('is-in');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { box.classList.remove('is-in'); box.classList.add('is-out'); setTimeout(function () { box.hidden = true; }, 300); }, 3800);
+  }
+  function bagIcon() {
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11.2a1 1 0 0 1-1 .8H7.6a1 1 0 0 1-1-.8L5.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5M12 12v5M9.5 14.5h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   }
 
   /* ---------- Панель: корзина → оформление → результат ---------- */
@@ -1094,6 +1115,7 @@
     $('cart-more').addEventListener('click', toBuilder);
     $('cart-shop').addEventListener('click', toBuilder);
     var payBtn = $('result-pay'); if (payBtn) payBtn.addEventListener('click', startPayment);
+    var tOpen = $('toast-open'); if (tOpen) tOpen.addEventListener('click', function () { $('toast').hidden = true; openCart('cart'); });
     var doneOpen = $('order-done-open'); if (doneOpen) doneOpen.addEventListener('click', function () { openCart('result'); });
     // В другой вкладке изменили корзину
     window.addEventListener('storage', function (e) {

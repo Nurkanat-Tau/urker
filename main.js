@@ -584,7 +584,9 @@
   function phoneDigits(value) {
     var d = String(value).replace(/\D/g, '');
     if (/^\s*\+\s*7/.test(value)) d = d.slice(1);
-    while (d.length > 10 && (d[0] === '7' || d[0] === '8')) d = d.slice(1);
+    // Цифр больше 10: спереди 8 (междугородний префикс) или лишняя 7 (код страны) перед номером 7[0–7]…;
+    // иначе это лишняя цифра в конце — её отбрасываем (раньше «съедалась» первая цифра номера)
+    while (d.length > 10 && (d[0] === '8' || (d[0] === '7' && /^7[0-7]/.test(d.slice(1))))) d = d.slice(1);
     return d.slice(0, 10);
   }
   function formatPhone(d) {
@@ -687,7 +689,7 @@
       phoneInput.value = formatted;
       var p = 0, seen = 0;
       while (p < formatted.length && seen < digitsBefore) { if (/\d/.test(formatted[p])) seen++; p++; }
-      try { phoneInput.setSelectionRange(p, p); } catch (e) { /* ничего */ }
+      try { phoneInput.setSelectionRange(p, p); } catch (err) { /* ничего */ }
       if (errors.phone) validate(['phone']);
     });
     phoneInput.addEventListener('focus', function () { if (!phoneInput.value) phoneInput.value = '+7 '; });

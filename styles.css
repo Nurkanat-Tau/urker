@@ -654,3 +654,12 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .buybar-price { font-size: 16px; }
   .buybar-wa { width: 46px; }
 }
+
+/* Телефон боком (низкий экран): макет не закрепляем — иначе он закрывает полэкрана */
+@media (max-width: 1023px) and (max-height: 520px) {
+  .preview-col { position: static; min-height: 0 !important; }
+  .preview-col.is-mini .preview-card { display: block; padding: 8px 0 6px; animation: none; }
+  .preview-col.is-mini .preview { max-width: 132px; margin: 0 auto; padding: 6px 10px 2px; }
+  .preview-col.is-mini .preview-caption { justify-content: center; margin-top: 8px; }
+  .preview-col.is-mini .zoom-btn { display: inline-flex; }
+}

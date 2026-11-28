@@ -848,6 +848,8 @@
         { '@type': 'WebSite', '@id': site + '#site', url: site, name: 'Ürker', inLanguage: ['kk', 'ru'], publisher: { '@id': site + '#org' } },
         {
           '@type': 'Product', name: 'Ürker Executive', description: t.meta.description,
+          // пока фото нет — рисунок из превью ссылки (заменить на фото товара, когда будут)
+          image: site + 'images/' + (lang === 'ru' ? 'og-ru.jpg' : 'og.jpg'),
           brand: { '@type': 'Brand', name: 'Ürker' },
           offers: {
             '@type': 'Offer', url: url, price: String(CFG.price), priceCurrency: 'KZT',

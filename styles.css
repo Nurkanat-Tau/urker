@@ -567,3 +567,4 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .burst { position: absolute; left: 22px; top: 50%; width: 0; height: 0; pointer-events: none; }
 .burst i { position: absolute; left: -2.5px; top: -2.5px; width: 5px; height: 5px; border-radius: 50%; background: #F6E3B0; box-shadow: 0 0 6px #E2C98F; animation: burstFly .7s var(--ease-out, ease) forwards; }
 @keyframes burstFly { 0% { transform: rotate(var(--a)) translateX(0) scale(.4); opacity: 1; } 100% { transform: rotate(var(--a)) translateX(var(--d)) scale(1); opacity: 0; } }
+.result-summary { font-size: 15px; color: var(--text); background: rgba(184,151,90,.08); border-left: 2px solid var(--brass); padding: 10px 14px; margin-bottom: 14px; max-width: 32em; }

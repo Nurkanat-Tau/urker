@@ -508,6 +508,9 @@
       var msg = orderMessage(lastOrder);
       document.querySelectorAll('.js-order-wa').forEach(function (a) { a.href = waLink(msg); });
       $('result-order').textContent = lastOrder.id ? t.builder.orderLabel + ' ' + lastOrder.id : '';
+      // Что именно заказано — одной строкой
+      var sm = $('result-summary');
+      if (sm) sm.textContent = [modelName(lastOrder.model), colorById(lastOrder.color)[lang], lastOrder.engraving ? '«' + lastOrder.engraving + '»' : (t.builder.summaryNoEngraving || t.builder.noEngraving), lastOrder.qty + ' × ' + money(CFG.price), money(lastOrder.sum)].filter(Boolean).join(' · ');
     }
   }
 

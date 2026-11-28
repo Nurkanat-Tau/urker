@@ -600,7 +600,7 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .hero-swatch { width: 40px; height: 40px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; border-radius: 50%; }
 .hero-swatch::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px rgba(244,239,230,.28); transition: box-shadow .5s var(--ease), transform .5s var(--ease); }
 .hero-swatch[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--bg, #121110), 0 0 0 3px var(--brass-light); transform: scale(1.1); }
-.hero-swatch:focus-visible { outline: 1px solid var(--brass-light); outline-offset: -2px; }
+.hero-swatch:focus-visible { outline: 2px solid var(--brass-light); outline-offset: -3px; border-radius: 50%; }
 .m .hero-swatches { opacity: 0; }
 .hero.hero-in .hero-swatches { animation: fade 1s ease 1.6s both; }
 @media (min-width: 1024px) { .hero-swatches { gap: 8px; margin-top: 4px; } .hero-swatch::before { width: 16px; height: 16px; } }
@@ -645,4 +645,12 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 @media (min-width: 1024px) {
   .zoom-btn { right: 12px; top: 12px; }
   .zoom-btn span { position: static; width: auto; height: auto; clip: auto; }
+}
+
+/* Узкие телефоны (до 359 px): панель заказа без обрезки надписи */
+@media (max-width: 359px) {
+  .buybar { gap: 8px; }
+  .buybar-order { padding: 0 12px; gap: 8px; font-size: 14px; }
+  .buybar-price { font-size: 16px; }
+  .buybar-wa { width: 46px; }
 }

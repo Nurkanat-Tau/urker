@@ -780,14 +780,17 @@
     var buybar = $('buybar');
     if (buybar) {
       buybar.hidden = false;
-      var hideFor = { top: true };
+      // прячется, пока видна своя кнопка первого экрана (на низких телефонах она ниже края — тогда панель нужна сразу)
+      var heroBtn = document.querySelector('.hero-text .btn');
+      if (heroBtn) heroBtn.setAttribute('data-bb', 'hero');
+      var hideFor = { hero: true };
       var fo = new IntersectionObserver(function (entries) {
-        entries.forEach(function (en) { hideFor[en.target.id || 'footer'] = en.isIntersecting; });
+        entries.forEach(function (en) { var k = en.target.getAttribute('data-bb'); hideFor[k || en.target.id || 'footer'] = k ? en.intersectionRatio > 0.9 : en.isIntersecting; });
         var hide = Object.keys(hideFor).some(function (k) { return hideFor[k]; });
         buybar.classList.toggle('is-hidden', hide);
         if (hide) buybar.setAttribute('inert', ''); else buybar.removeAttribute('inert');
-      }, { threshold: 0 });
-      ['top', 'order', 'business'].map($).concat([document.querySelector('.site-footer')]).filter(Boolean).forEach(function (n) { fo.observe(n); });
+      }, { threshold: [0, 0.9, 1] });
+      ['order', 'business'].map($).concat([heroBtn || $('top'), document.querySelector('.site-footer')]).filter(Boolean).forEach(function (n) { fo.observe(n); });
     }
 
     // Образцы шрифтов гравировки подгружаем, только когда конструктор рядом

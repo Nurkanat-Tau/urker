@@ -614,3 +614,11 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .preview-col.is-mini .preview { max-width: 38px; margin: 0; padding: 2px 3px 0; flex: none; }
   .preview-col.is-mini .preview-caption { margin: 0; justify-content: flex-start; gap: 10px; }
 }
+
+/* ---------- Гравировка: примеры одним нажатием ---------- */
+.engr-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 6px; margin-top: 10px; }
+.engr-examples-label { font-size: 13px; color: var(--text-soft); margin-right: 2px; }
+.engr-chip { font: inherit; font-size: 14px; min-height: 34px; padding: 0 12px; color: var(--text); background: none; border: 1px solid var(--field); border-radius: 17px; cursor: pointer; transition: border-color .2s, color .2s, background-color .2s; }
+.engr-chip:hover { border-color: var(--brass); }
+.engr-chip[aria-pressed="true"] { border-color: var(--brass-light); color: var(--brass-light); background: rgba(184,151,90,.1); }
+.engr-chip:focus-visible { outline: 2px solid var(--brass-light); outline-offset: 2px; }

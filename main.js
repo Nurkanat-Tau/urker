@@ -221,6 +221,29 @@
     });
   }
 
+  /* ---------- Гравировка: примеры, которые можно примерить одним нажатием ---------- */
+  function renderEngrExamples() {
+    var box = $('engr-examples');
+    if (!box) return;
+    box.textContent = '';
+    if (!t.builder.examples || !t.builder.examples.length) { box.hidden = true; return; }
+    box.setAttribute('aria-label', t.builder.examplesLabel.replace(/:$/, ''));
+    box.appendChild(el('span', 'engr-examples-label', t.builder.examplesLabel));
+    t.builder.examples.forEach(function (s) {
+      var b = el('button', 'engr-chip', s); b.type = 'button';
+      b.addEventListener('click', function () {
+        var inp = $('f-engraving');
+        inp.value = inp.value === s ? '' : s; // повторное нажатие — убрать
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      box.appendChild(b);
+    });
+    markEngrExamples();
+  }
+  function markEngrExamples() {
+    document.querySelectorAll('.engr-chip').forEach(function (b) { b.setAttribute('aria-pressed', b.textContent === state.engraving ? 'true' : 'false'); });
+  }
+
   /* ---------- Для компаний: веер из трёх обложек с логотипом ---------- */
   function renderBusinessArt() {
     var box = $('business-art');
@@ -325,6 +348,7 @@
     document.querySelectorAll('.js-price').forEach(function (n) { n.textContent = money(CFG.price); });
     renderColorGrid();
     renderBusinessArt();
+    renderEngrExamples();
     document.querySelectorAll('.js-wa').forEach(function (a) { a.href = waLink(t.whatsappText); });
     document.querySelectorAll('.js-wa-business').forEach(function (a) { a.href = waLink(t.business.whatsappText); });
     var ig = 'https://instagram.com/' + (CFG.instagram || '');
@@ -527,6 +551,7 @@
     var counter = $('engraving-counter');
     counter.textContent = t.builder.counter.replace('{n}', n).replace('{max}', MAX_LEN);
     counter.classList.toggle('is-full', n >= MAX_LEN);
+    markEngrExamples();
     // Шрифт нужен, только когда есть гравировка
     var ff = $('font-field'); if (ff) ff.classList.toggle('is-collapsed', n === 0);
     $('qty-value').textContent = state.qty;

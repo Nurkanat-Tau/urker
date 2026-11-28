@@ -161,10 +161,13 @@
       var shown = C.colors[0].id;
       var card = el('article', 'model-card');
       var art = el('div', 'model-art studio'); art.setAttribute('role', 'img');
+      art.addEventListener('click', function () { openProduct(m.id, shown); });
       card.appendChild(art);
       var body = el('div', 'model-body');
       var head = el('div', 'model-head');
-      head.appendChild(el('h3', null, txt.name));
+      var h = el('h3'); var more = el('button', 'model-more', txt.name); more.type = 'button';
+      more.addEventListener('click', function () { openProduct(m.id, shown); });
+      h.appendChild(more); head.appendChild(h);
       var colorName = el('span', 'model-color-name');
       head.appendChild(colorName); body.appendChild(head);
       body.appendChild(el('p', 'model-text', txt.text));
@@ -368,6 +371,7 @@
     document.querySelectorAll('.js-ig').forEach(function (a) { a.href = ig; });
     document.querySelectorAll('.js-ig-text').forEach(function (a) { a.textContent = '@' + (CFG.instagram || ''); });
 
+    if ($('product') && $('product').open) renderProduct(true);
     if (form) { renderBuilder(); refreshMessages(); renderCartBadge(); renderOrderDone(); if (cartDlg && cartDlg.open) showView(cartDlg.querySelector(".drawer-view:not([hidden])").id.replace("view-", "")); }
     observeReveal();
   }
@@ -914,13 +918,108 @@
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5h13l-1.1 11.2a1 1 0 0 1-1 .8H7.6a1 1 0 0 1-1-.8L5.5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5M12 12v5M9.5 14.5h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
   }
 
+  /* ---------- Карточка товара ---------- */
+  var product = { model: '', color: '' };
+  function openProduct(modelId, colorId) {
+    var dlg = $('product'); if (!dlg || !dlg.showModal) { $('order').scrollIntoView(); return; }
+    product.model = modelId; product.color = colorId || C.colors[0].id;
+    renderProduct(true);
+    if (!dlg.open) dlg.showModal();
+    var g = $('product-gallery'); if (g) g.scrollLeft = 0;
+  }
+  function renderProduct(full) {
+    var txt = (t.models.items || []).filter(function (x) { return x.id === product.model; })[0]; if (!txt) return;
+    var c = colorById(product.color);
+    $('product-title').textContent = txt.name;
+    $('product-price').textContent = money(CFG.price);
+    $('product-head-price').textContent = txt.name + ' · ' + money(CFG.price);
+    $('product-color-name').textContent = c[lang];
+    $('product-text').textContent = txt.text;
+    // Галерея: обложка выбранной модели и цвета + общие виды (раскрыт со светящимся знаком, зарядка, гравировка)
+    var g = $('product-gallery'), dots = $('product-dots');
+    var slides = [['cover', ART.hero({ model: product.model, color: c.hex, title: txt.name + ', ' + c[lang] })], ['openLed', artFor('openLed')], ['charging', artFor('charging')], ['engraving', artFor('engraving')]];
+    if (full || !g.children.length) {
+      g.textContent = ''; dots.textContent = '';
+      slides.forEach(function (sl, i) {
+        var fig = el('figure', 'product-slide' + (i === 0 ? ' studio' : ''));
+        fig.innerHTML = sl[1];
+        fig.appendChild(el('figcaption', null, (t.product.slides || [])[i] || ''));
+        g.appendChild(fig);
+        dots.appendChild(el('span', i === 0 ? 'on' : ''));
+      });
+    } else {
+      g.children[0].innerHTML = slides[0][1];
+      g.children[0].appendChild(el('figcaption', null, (t.product.slides || [])[0] || ''));
+    }
+    // Цвета
+    var box = $('product-colors'); box.textContent = '';
+    C.colors.forEach(function (col) {
+      var b = el('button', 'product-swatch'); b.type = 'button'; b.setAttribute('aria-label', col[lang]); b.title = col[lang];
+      b.setAttribute('aria-pressed', col.id === product.color ? 'true' : 'false');
+      var dot = el('span'); dot.style.background = col.hex; b.appendChild(dot);
+      b.addEventListener('click', function () { product.color = col.id; renderProduct(false); var gg = $('product-gallery'); gg.scrollTo({ left: 0, behavior: smoothOrAuto() }); });
+      box.appendChild(b);
+    });
+    // Общие для всех моделей возможности и условия
+    var f = $('product-features'); f.textContent = '';
+    (t.features.items || []).forEach(function (it) { var li = el('li'); li.appendChild(el('strong', null, it.title)); li.appendChild(el('span', null, it.text)); f.appendChild(li); });
+    var facts = $('product-facts'); facts.textContent = '';
+    [fill(t.builder.readyNote || ''), t.builder.payNote].forEach(function (s) { if (s && !hasGap(s)) facts.appendChild(el('li', null, s)); });
+    var inCart = cart.some(function (x) { return x.model === product.model && x.color === product.color && !x.engraving; });
+    var add = $('product-add');
+    add.textContent = inCart ? t.product.inCart : t.builder.addToCart + ' — ' + money(CFG.price);
+    add.classList.toggle('is-in-cart', inCart);
+  }
+  (function productEvents() {
+    var dlg = $('product'); if (!dlg) return;
+    $('product-close').addEventListener('click', function () { dlg.close(); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    $('product-add').addEventListener('click', function () {
+      var btn = $('product-add');
+      if (btn.classList.contains('is-in-cart')) { dlg.close(); openCart('cart'); return; }
+      if (!addToCart({ product: 'executive', model: product.model, color: product.color, engraving: '', font: C.engravingFonts[0].id, qty: 1 })) { dlg.close(); openCart('cart'); return; }
+      var to = $('cart-open'); if (to) { to.classList.remove('bump'); void to.offsetWidth; to.classList.add('bump'); }
+      toast(t.cart.added + ': ' + $('product-title').textContent + ', ' + colorById(product.color)[lang]);
+      renderProduct(false);
+    });
+    $('product-engrave').addEventListener('click', function () {
+      ['model', 'color'].forEach(function (name) {
+        var input = document.querySelector('input[name="' + name + '"][value="' + (name === 'model' ? product.model : product.color) + '"]');
+        if (input) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      dlg.close();
+      $('order').scrollIntoView({ behavior: smoothOrAuto() });
+      if (engravingInput) engravingInput.focus({ preventScroll: true });
+    });
+    // точки под галереей
+    var g = $('product-gallery'), tick = false;
+    g.addEventListener('scroll', function () {
+      if (tick) return; tick = true;
+      requestAnimationFrame(function () {
+        tick = false;
+        var i = Math.round(g.scrollLeft / Math.max(1, g.clientWidth));
+        Array.prototype.forEach.call($('product-dots').children, function (d, k) { d.classList.toggle('on', k === i); });
+      });
+    }, { passive: true });
+    // стрелки на клавиатуре листают галерею
+    g.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      e.preventDefault();
+      g.scrollBy({ left: (e.key === 'ArrowRight' ? 1 : -1) * g.clientWidth, behavior: smoothOrAuto() });
+    });
+  })();
+
   /* ---------- Панель: корзина → оформление → результат ---------- */
   function showView(v) {
     ['cart', 'checkout', 'result'].forEach(function (k) { var n = $('view-' + k); if (n) n.hidden = k !== v; });
     $('cart-title').textContent = v === 'checkout' ? t.checkout.title : v === 'result' ? t.checkout.resultTitle : t.cart.title;
     $('cart-back').classList.toggle('is-off', v !== 'checkout');
     if (v === 'cart') renderCart();
-    if (v === 'checkout') renderCheckout();
+    if (v === 'checkout') {
+      renderCheckout();
+      // «Назад» на телефоне из оформления возвращает в корзину
+      if (cartDlg && cartDlg.open && window.history && history.pushState && !(history.state && history.state.view === 'checkout')) history.pushState({ dlg: 'cart', view: 'checkout' }, '');
+    }
     if (v === 'result' && lastOrder) { okBox.hidden = false; failBox.hidden = true; refreshMessages(); }
     var inner = cartDlg && cartDlg.querySelector('.drawer-inner'); if (inner) inner.scrollTop = 0;
   }
@@ -1104,7 +1203,7 @@
   if (cartDlg) {
     $('cart-open').addEventListener('click', function () { openCart(lastOrder && lastOrder.id && !cart.length ? 'result' : 'cart'); });
     $('cart-close').addEventListener('click', closeCart);
-    $('cart-back').addEventListener('click', function () { showView('cart'); });
+    $('cart-back').addEventListener('click', function () { if (history.state && history.state.view === 'checkout') history.back(); else showView('cart'); });
     cartDlg.addEventListener('click', function (e) { if (e.target === cartDlg) closeCart(); }); // нажатие мимо панели
     $('cart-checkout').addEventListener('click', function () {
       showView('checkout');
@@ -1142,6 +1241,29 @@
       engravingInput.focus({ preventScroll: true });
     });
   }
+
+  /* ---------- Кнопка «Назад» (телефон, браузер) закрывает панели, а не уводит со страницы ---------- */
+  (function dialogHistory() {
+    if (!window.history || !history.pushState) return;
+    var fromPop = false;
+    Array.prototype.forEach.call(document.querySelectorAll('dialog[id]'), function (d) {
+      new MutationObserver(function () {
+        if (d.open && !(history.state && history.state.dlg === d.id)) history.pushState({ dlg: d.id }, '');
+      }).observe(d, { attributes: true, attributeFilter: ['open'] });
+      d.addEventListener('close', function () {
+        var st = history.state;
+        if (!fromPop && st && st.dlg === d.id) history.go(st.view ? -2 : -1);
+      });
+    });
+    window.addEventListener('popstate', function () {
+      var st = history.state || {};
+      // из оформления — обратно в корзину
+      if (cartDlg && cartDlg.open && st.dlg === 'cart' && !st.view && !$('view-checkout').hidden) { showView('cart'); return; }
+      fromPop = true;
+      Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), function (d) { d.close(); });
+      fromPop = false;
+    });
+  })();
 
   /* ---------- Статус заказа: номер + телефон ---------- */
   (function statusCheck() {

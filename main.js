@@ -295,6 +295,10 @@
   function applyLang(next) {
     lang = LANGS.indexOf(next) === -1 ? 'kk' : next;
     t = C[lang];
+    document.querySelectorAll('.hero-swatches').forEach(function (g) { g.setAttribute('aria-label', t.builder.colorLabel); });
+    document.querySelectorAll('.hero-swatch').forEach(function (b) {
+      var c = colorById(b.getAttribute('data-color')); b.setAttribute('aria-label', c[lang]); b.title = c[lang];
+    });
     document.documentElement.lang = lang;
     document.title = document.body.getAttribute('data-page') === 'privacy' ? t.privacy.title + ' — Ürker' : t.meta.title;
     var md = document.querySelector('meta[name="description"]'); if (md) md.setAttribute('content', t.meta.description);
@@ -396,16 +400,41 @@
     play();
 
     // После «гравировки» обложка медленно меняет цвета — сразу видно все пять
-    var ci = 0, visible = true, cycle = 0;
+    var ci = 0, visible = true, cycle = 0, held = false;
+    var sw = el('div', 'hero-swatches');
+    sw.setAttribute('role', 'group');
+    C.colors.forEach(function (c, i) {
+      var b = el('button', 'hero-swatch'); b.type = 'button';
+      b.style.setProperty('--c', c.hex); b.setAttribute('data-color', c.id);
+      b.setAttribute('aria-pressed', i === 0 ? 'true' : 'false');
+      b.addEventListener('click', function () {
+        held = true; clearInterval(cycle); cycle = 0;
+        svg.classList.add('u-tint');
+        showColor(i);
+        // тот же цвет — в конструктор (без прокрутки: кнопка «Заказать» рядом)
+        var input = document.querySelector('input[name="color"][value="' + c.id + '"]');
+        if (input && !input.checked) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      sw.appendChild(b);
+    });
+    var cap = box.parentNode.querySelector('.sketch-note');
+    box.parentNode.insertBefore(sw, cap);
+    function showColor(i) {
+      ci = i;
+      ART.tint(svg, C.colors[i].hex);
+      Array.prototype.forEach.call(sw.children, function (b, k) { b.setAttribute('aria-pressed', k === i ? 'true' : 'false'); });
+    }
     function nextColor() {
-      if (!visible || document.hidden) return;
-      ci = (ci + 1) % C.colors.length;
-      ART.tint(svg, C.colors[ci].hex);
+      if (held || !visible || document.hidden) return;
+      showColor((ci + 1) % C.colors.length);
     }
     // отдельный таймер: повтор анимации по нажатию его не отменяет
     setTimeout(function () {
       svg.classList.add('u-tint');
-      if (!cycle) cycle = setInterval(nextColor, 3800);
+      if (!cycle && !held) cycle = setInterval(nextColor, 3800);
+      // посетитель уже выбрал цвет (в этой вкладке) — показываем его, без смены цветов
+      var saved = C.colors.map(function (c) { return c.id; }).indexOf(state.color);
+      if (saved > 0) { held = true; clearInterval(cycle); cycle = 0; showColor(saved); }
     }, 350 + ORDER.length * 170 + 350 + Array.from(word).length * 120 + 1800);
     if ('IntersectionObserver' in window) new IntersectionObserver(function (en) { visible = en[0].isIntersecting; }).observe(box);
   })();
@@ -474,8 +503,8 @@
       document.querySelectorAll('.model-thumb').forEach(function (n) { n.innerHTML = ART.hero({ model: n.getAttribute('data-model'), color: c.hex, lite: true }); });
     }
     $('preview-color').textContent = (MODELS.length ? modelName(state.model) + ' · ' : '') + c[lang];
-    $('preview-font').textContent = f[lang];
     var n = Array.from(state.engraving).length;
+    $('preview-font').textContent = n ? f[lang] : '';
     var counter = $('engraving-counter');
     counter.textContent = t.builder.counter.replace('{n}', n).replace('{max}', MAX_LEN);
     counter.classList.toggle('is-full', n >= MAX_LEN);

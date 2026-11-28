@@ -594,3 +594,13 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .ba-2 { transform: translateX(-50%) translateX(112px) rotate(11deg); }
   .business::after { display: none; }
 }
+
+/* ---------- Первый экран: кружки цветов под обложкой ---------- */
+.hero-swatches { display: flex; justify-content: center; gap: 4px; margin: -4px 0 12px; position: relative; z-index: 1; }
+.hero-swatch { width: 32px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; border-radius: 50%; }
+.hero-swatch::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px rgba(244,239,230,.28); transition: box-shadow .5s var(--ease), transform .5s var(--ease); }
+.hero-swatch[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--bg, #121110), 0 0 0 3px var(--brass-light); transform: scale(1.1); }
+.hero-swatch:focus-visible { outline: 1px solid var(--brass-light); outline-offset: -2px; }
+.m .hero-swatches { opacity: 0; }
+.hero.hero-in .hero-swatches { animation: fade 1s ease 1.6s both; }
+@media (min-width: 1024px) { .hero-swatches { gap: 8px; margin-top: 4px; } .hero-swatch::before { width: 16px; height: 16px; } }

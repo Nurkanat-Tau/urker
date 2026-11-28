@@ -472,7 +472,7 @@
     var mq = window.matchMedia('(max-width: 1023px)'), mini = false, tick = false;
     function upd() {
       tick = false;
-      var on = mq.matches && mark.getBoundingClientRect().top < window.innerHeight * 0.6;
+      var on = mq.matches && mark.offsetParent !== null && mark.getBoundingClientRect().top < window.innerHeight * 0.6;
       if (on === mini) return;
       // высоту блока в потоке не меняем — иначе форма под ним прыгнет
       if (on) col.style.minHeight = col.offsetHeight + 'px'; else col.style.minHeight = '';
@@ -723,9 +723,27 @@
     });
   }
 
+  // Заказ отправлен — помним его в этой вкладке: вернулись из WhatsApp — снова видно «Спасибо», а не пустую форму (и нет повторного заказа)
+  var DONE_KEY = 'urker-done', DONE_TTL = 6 * 3600 * 1000;
   function showOk() {
     form.hidden = true; failBox.hidden = true; okBox.hidden = false;
+    try { sessionStorage.setItem(DONE_KEY, JSON.stringify({ o: lastOrder, at: Date.now() })); } catch (e) {}
     refreshMessages(); okBox.focus(); openWhatsApp();
+  }
+  if (form) {
+    try {
+      var done = JSON.parse(sessionStorage.getItem(DONE_KEY) || 'null');
+      if (done && done.o && Date.now() - done.at < DONE_TTL) {
+        lastOrder = done.o; form.hidden = true; okBox.hidden = false; refreshMessages();
+      } else if (done) sessionStorage.removeItem(DONE_KEY);
+    } catch (e) {}
+    var again = $('result-new');
+    if (again) again.addEventListener('click', function () {
+      try { sessionStorage.removeItem(DONE_KEY); } catch (e) {}
+      lastOrder = null; okBox.hidden = true; failBox.hidden = true; form.hidden = false;
+      $('order').scrollIntoView({ behavior: 'smooth' });
+      engravingInput.focus({ preventScroll: true });
+    });
   }
   function showFail() {
     failBox.hidden = false; refreshMessages(); failBox.focus(); openWhatsApp();

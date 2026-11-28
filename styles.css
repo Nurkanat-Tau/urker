@@ -622,3 +622,7 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .engr-chip:hover { border-color: var(--brass); }
 .engr-chip[aria-pressed="true"] { border-color: var(--brass-light); color: var(--brass-light); background: rgba(184,151,90,.1); }
 .engr-chip:focus-visible { outline: 2px solid var(--brass-light); outline-offset: 2px; }
+
+/* ---------- «Спасибо»: ещё один заказ ---------- */
+.result-new { display: block; margin-top: 18px; font: inherit; font-size: 14px; color: var(--text-soft); background: none; border: 0; padding: 8px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.result-new:hover { color: var(--brass-light); }

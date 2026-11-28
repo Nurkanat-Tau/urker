@@ -417,12 +417,14 @@
     // Спасибо: созвездие собирается
     var ok = doc.getElementById('result-ok');
     if (ok) {
-      new MutationObserver(function () {
+      var lightOk = function () {
         if (ok.hidden) return;
         var stars = ok.querySelector('.result-stars'), title = ok.querySelector('.result-title');
         if (stars) restart(stars, 'on');
         if (title) restart(title, 'in');
-      }).observe(ok, { attributes: true, attributeFilter: ['hidden'] });
+      };
+      new MutationObserver(lightOk).observe(ok, { attributes: true, attributeFilter: ['hidden'] });
+      lightOk(); // «Спасибо» уже открыто (вернулись из WhatsApp)
     }
   }
 

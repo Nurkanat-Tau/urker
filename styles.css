@@ -834,3 +834,14 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .product-title { font-size: 36px; }
 }
 .product .drawer-inner > * { flex-shrink: 0; } /* галерея не сжимается в колонке */
+
+/* «Мои заказы» в окне статуса */
+.my-orders { margin-bottom: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--rule); }
+.my-orders-title { margin: 0 0 10px; font-family: var(--serif); font-weight: 400; font-size: 18px; }
+.my-orders-list { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 8px; }
+.my-order { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; padding: 0 14px; font: inherit; color: var(--text); background: rgba(255, 255, 255, .02); border: 1px solid var(--rule); cursor: pointer; text-align: left; }
+.my-order:hover { border-color: var(--brass); }
+.my-order strong { font-weight: 500; letter-spacing: .02em; }
+.my-order span { color: var(--text-soft); font-size: 13px; }
+/* Карточка товара: «Ссылка скопирована» */
+.product-note { min-height: 1.2em; margin: -12px 0 12px; font-size: 13px; color: var(--brass-light); }

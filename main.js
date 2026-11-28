@@ -973,6 +973,25 @@
   (function productEvents() {
     var dlg = $('product'); if (!dlg) return;
     $('product-close').addEventListener('click', function () { dlg.close(); });
+    var noteTimer = 0;
+    function note(msg) { var n = $('product-note'); n.textContent = msg; clearTimeout(noteTimer); noteTimer = setTimeout(function () { n.textContent = ''; }, 2600); }
+    $('product-share').addEventListener('click', function () {
+      var url = location.origin + location.pathname + '?p=' + product.model + '&c=' + product.color;
+      var title = 'Ürker · ' + $('product-title').textContent + ', ' + colorById(product.color)[lang];
+      if (navigator.share) { navigator.share({ title: title, text: title + ' — ' + money(CFG.price), url: url }).catch(function () { /* закрыли окно */ }); return; }
+      var done = function () { note(t.product.copied); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, function () { note(url); });
+      else note(url);
+    });
+    // Пришли по ссылке на товар — сразу открываем его карточку (после того как страница собралась)
+    setTimeout(function () {
+      var p = params.get('p'), c = params.get('c');
+      if (!p || !MODELS.some(function (m) { return m.id === p; })) return;
+      if (!c || colorById(c).id !== c) c = C.colors[0].id;
+      try { history.replaceState(history.state, '', location.pathname + location.search.replace(/([?&])(p|c)=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&+/, '?') + location.hash); } catch (e) { /* ничего */ }
+      var sec = $('models'); if (sec) sec.scrollIntoView();
+      openProduct(p, c);
+    }, 0);
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
     $('product-add').addEventListener('click', function () {
       var btn = $('product-add');
@@ -1123,6 +1142,7 @@
   // Заказ принят: корзина пустеет; онлайн — сразу окно оплаты, иначе — WhatsApp для подтверждения
   function orderPlaced() {
     cart = []; saveCart();
+    rememberOrder(lastOrder);
     if (lastOrder.pay === 'online' && lastOrder.id) { showOk(false); startPayment(); }
     else showOk(true);
   }
@@ -1265,14 +1285,39 @@
     });
   })();
 
+  /* ---------- «Мои заказы»: номера заказов в этом браузере (для проверки статуса в одно нажатие) ---------- */
+  var MY_KEY = 'urker-orders';
+  function myOrders() { try { var a = JSON.parse(localStorage.getItem(MY_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function localDate() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); } // дата по часам покупателя, не UTC
+  function rememberOrder(o) {
+    if (!o || !o.id) return;
+    var list = myOrders().filter(function (x) { return x.id !== o.id; });
+    list.unshift({ id: o.id, phone: o.phone, sum: o.sum, count: orderItems(o).reduce(function (s, it) { return s + it.qty; }, 0), date: localDate() });
+    try { localStorage.setItem(MY_KEY, JSON.stringify(list.slice(0, 20))); } catch (e) { /* ничего */ }
+  }
+
   /* ---------- Статус заказа: номер + телефон ---------- */
   (function statusCheck() {
     var dlg = $('status'), openBtn = $('status-open'), f = $('status-form');
     if (!dlg || !openBtn || !f || !dlg.showModal) { if (openBtn) openBtn.hidden = true; return; }
     var sid = $('s-id'), sp = $('s-phone'), out = $('status-result'), btn = $('s-submit');
+    function renderMine() {
+      var box = $('my-orders'), list = $('my-orders-list'), mine = myOrders();
+      box.hidden = !mine.length; list.textContent = '';
+      mine.forEach(function (o) {
+        var li = el('li'), b = el('button', 'my-order'); b.type = 'button';
+        b.appendChild(el('strong', null, o.id));
+        b.appendChild(el('span', null, [o.date ? o.date.split('-').reverse().join('.') : '', o.count ? o.count + ' ' + t.status.pcs : '', o.sum ? money(o.sum) : ''].filter(Boolean).join(' · ')));
+        b.addEventListener('click', function () { sid.value = o.id; sp.value = o.phone || ''; f.requestSubmit ? f.requestSubmit() : f.dispatchEvent(new Event('submit', { cancelable: true })); });
+        li.appendChild(b); list.appendChild(li);
+      });
+    }
+    $('my-orders-clear').addEventListener('click', function () { try { localStorage.removeItem(MY_KEY); } catch (e) { /* ничего */ } renderMine(); sid.focus(); });
     openBtn.addEventListener('click', function () {
       out.textContent = '';
-      if (lastOrder && lastOrder.id && !sid.value) { sid.value = lastOrder.id; sp.value = lastOrder.phone || ''; }
+      renderMine();
+      var mine = myOrders()[0];
+      if (!sid.value) { if (lastOrder && lastOrder.id) { sid.value = lastOrder.id; sp.value = lastOrder.phone || ''; } else if (mine) { sid.value = mine.id; sp.value = mine.phone || ''; } }
       dlg.showModal();
     });
     $('status-close').addEventListener('click', function () { dlg.close(); });

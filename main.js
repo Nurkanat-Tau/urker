@@ -370,7 +370,12 @@
       var code = b.getAttribute('data-lang');
       if (!PAGE_LANG) { setLang(code); return; }
       storageSet(code);
-      if (code !== PAGE_LANG) location.href = pageUrl(code);
+      if (code === PAGE_LANG) return;
+      // Открываем другую страницу на том же разделе, где человек сейчас (выбор в конструкторе и так сохраняется)
+      var cur = Array.prototype.filter.call(document.querySelectorAll('main section[id]'), function (s) {
+        return s.getBoundingClientRect().top <= window.innerHeight * 0.35;
+      }).pop();
+      location.href = pageUrl(code).replace(/#.*$/, '') + (cur && cur.id !== 'top' ? '#' + cur.id : '');
     });
   });
 

@@ -433,8 +433,9 @@
 
     // После «гравировки» обложка медленно меняет цвета — сразу видно все пять
     var ci = 0, visible = true, cycle = 0, held = false;
-    var sw = el('div', 'hero-swatches');
-    sw.setAttribute('role', 'group');
+    // место под кружки уже есть в разметке (иначе на медленном интернете текст первого экрана «прыгает»)
+    var sw = $('hero-swatches') || el('div', 'hero-swatches');
+    sw.setAttribute('role', 'group'); sw.textContent = '';
     C.colors.forEach(function (c, i) {
       var b = el('button', 'hero-swatch'); b.type = 'button';
       b.style.setProperty('--c', c.hex); b.setAttribute('data-color', c.id);
@@ -449,8 +450,7 @@
       });
       sw.appendChild(b);
     });
-    var cap = box.parentNode.querySelector('.sketch-note');
-    box.parentNode.insertBefore(sw, cap);
+    if (!sw.parentNode) box.parentNode.insertBefore(sw, box.parentNode.querySelector('.sketch-note'));
     function showColor(i) {
       ci = i;
       ART.tint(svg, C.colors[i].hex);

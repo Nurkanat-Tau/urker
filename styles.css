@@ -666,3 +666,8 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 
 /* «Уменьшить движение»: окно «крупно» без анимации */
 @media (prefers-reduced-motion: reduce) { .zoom[open] { animation: none; } }
+
+/* Место под рисунок и кружки цветов первого экрана заранее — без «прыжка» текста, пока грузятся скрипты */
+.hero-media .art:not(.is-photo) { aspect-ratio: 420 / 540; }
+.hero-swatches { min-height: 40px; }
+.sketch-note { min-height: 1.6em; } /* одна строка подписи «Макет…» */

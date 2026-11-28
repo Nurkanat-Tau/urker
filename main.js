@@ -394,7 +394,8 @@
         var label = el('label', 'choice');
         var input = document.createElement('input'); input.type = 'radio'; input.name = 'model'; input.value = m.id; input.checked = m.id === state.model;
         input.addEventListener('change', function () { state.model = m.id; updatePreview(); });
-        label.appendChild(input); label.appendChild(el('span', 'sample', modelName(m.id)));
+        var thumb = el('span', 'model-thumb'); thumb.setAttribute('aria-hidden', 'true'); thumb.setAttribute('data-model', m.id);
+        label.appendChild(input); label.appendChild(thumb); label.appendChild(el('span', 'sample', modelName(m.id)));
         mc.appendChild(label);
       });
     }
@@ -427,12 +428,18 @@
     updatePreview();
   }
 
+  var thumbColor = '';
   function updatePreview() {
     var c = colorById(state.color), f = fontById(state.font);
     $('preview').innerHTML = ART.hero({ model: state.model, color: c.hex, text: state.engraving, font: f.css });
     $('color-name').textContent = c[lang];
     var mn = $('model-name'); if (mn) mn.textContent = modelName(state.model);
-    $('preview-color').textContent = c[lang];
+    // мини-рисунки моделей в выборе — перекрашиваем только при смене цвета
+    if (thumbColor !== c.hex || document.querySelector('.model-thumb:empty')) {
+      thumbColor = c.hex;
+      document.querySelectorAll('.model-thumb').forEach(function (n) { n.innerHTML = ART.hero({ model: n.getAttribute('data-model'), color: c.hex }); });
+    }
+    $('preview-color').textContent = (MODELS.length ? modelName(state.model) + ' · ' : '') + c[lang];
     $('preview-font').textContent = f[lang];
     var n = Array.from(state.engraving).length;
     var counter = $('engraving-counter');

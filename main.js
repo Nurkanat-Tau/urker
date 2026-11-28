@@ -221,6 +221,18 @@
     });
   }
 
+  /* ---------- Для компаний: веер из трёх обложек с логотипом ---------- */
+  function renderBusinessArt() {
+    var box = $('business-art');
+    if (!box || box.childNodes.length) return;
+    ['navy', 'black', 'cognac'].forEach(function (id, i) {
+      var col = C.colors.filter(function (x) { return x.id === id; })[0] || C.colors[i % C.colors.length];
+      var card = el('div', 'ba-card ba-' + i);
+      card.innerHTML = ART.hero({ model: 'classic', color: col.hex, text: t.business.engrave || 'LOGO', font: C.engravingFonts[0].css, lite: true });
+      box.appendChild(card);
+    });
+  }
+
   /* ---------- Пять цветов: сетка «как в студии»; нажатие выбирает цвет в конструкторе ---------- */
   function renderColorGrid() {
     var box = $('color-grid'), title = $('color-grid-title');
@@ -308,6 +320,7 @@
     renderModels();
     document.querySelectorAll('.js-price').forEach(function (n) { n.textContent = money(CFG.price); });
     renderColorGrid();
+    renderBusinessArt();
     document.querySelectorAll('.js-wa').forEach(function (a) { a.href = waLink(t.whatsappText); });
     document.querySelectorAll('.js-wa-business').forEach(function (a) { a.href = waLink(t.business.whatsappText); });
     var ig = 'https://instagram.com/' + (CFG.instagram || '');

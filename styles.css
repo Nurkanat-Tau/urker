@@ -573,3 +573,24 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .u-tint .u-c, .u-tint .u-cd { transition: fill 1.4s ease; }
 .u-tint .u-ce, .u-tint .u-cst { transition: stroke 1.4s ease; }
 .u-tint .u-engr { transition: fill 1.4s ease; }
+
+/* ---------- Для компаний: веер обложек с логотипом ---------- */
+.business-art { position: relative; height: 230px; margin-top: 34px; }
+.ba-card { position: absolute; left: 50%; bottom: 0; width: 132px; transform-origin: 50% 100%; filter: drop-shadow(0 14px 18px rgba(28,26,23,.22)); transition: transform 1.2s var(--ease-out); }
+.ba-card svg { display: block; width: 100%; height: auto; }
+.ba-0 { transform: translateX(-50%) translateX(-84px) rotate(-11deg); }
+.ba-1 { transform: translateX(-50%) translateY(-10px); z-index: 2; }
+.ba-2 { transform: translateX(-50%) translateX(84px) rotate(11deg); z-index: 1; }
+.m .business-art:not(.in) .ba-card { transform: translateX(-50%) translateY(8px); }
+.m .business-art .ba-0, .m .business-art .ba-2 { transition-delay: .35s; }
+.m-calm .business-art .ba-card { transition: none; }
+@media (min-width: 900px) {
+  .business-inner { display: grid; grid-template-columns: minmax(0, 1fr) 440px; column-gap: 48px; align-items: start; }
+  .business-inner > :not(.business-art) { grid-column: 1; }
+  .business .btn { justify-self: start; }
+  .business-art { grid-column: 2; grid-row: 1 / span 3; height: 280px; margin-top: 0; align-self: center; }
+  .ba-card { width: 164px; }
+  .ba-0 { transform: translateX(-50%) translateX(-112px) rotate(-11deg); }
+  .ba-2 { transform: translateX(-50%) translateX(112px) rotate(11deg); }
+  .business::after { display: none; }
+}

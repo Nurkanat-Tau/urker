@@ -604,3 +604,13 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .m .hero-swatches { opacity: 0; }
 .hero.hero-in .hero-swatches { animation: fade 1s ease 1.6s both; }
 @media (min-width: 1024px) { .hero-swatches { gap: 8px; margin-top: 4px; } .hero-swatch::before { width: 16px; height: 16px; } }
+
+/* ---------- Телефон: макет в конструкторе сворачивается на контактах ---------- */
+@media (max-width: 1023px) {
+  .preview-col { background: none; padding: 0; border: 0; pointer-events: none; }
+  .preview-card { pointer-events: auto; background: var(--bg-2); padding: 8px 0 6px; border-bottom: 1px solid var(--rule); }
+  .preview-col.is-mini .preview-card { display: flex; align-items: center; gap: 12px; padding: 6px var(--gutter); animation: mini-in .35s ease both; }
+  @keyframes mini-in { from { opacity: 0; } to { opacity: 1; } }
+  .preview-col.is-mini .preview { max-width: 38px; margin: 0; padding: 2px 3px 0; flex: none; }
+  .preview-col.is-mini .preview-caption { margin: 0; justify-content: flex-start; gap: 10px; }
+}

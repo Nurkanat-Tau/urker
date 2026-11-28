@@ -441,6 +441,25 @@
 
   /* ---------- Конструктор ---------- */
 
+  // Телефон: на контактах большой макет сворачивается в узкую полоску (место для полей и клавиатуры)
+  (function miniPreview() {
+    var col = document.querySelector('.preview-col'), mark = document.querySelector('.contacts-title');
+    if (!col || !mark || !window.matchMedia) return;
+    var mq = window.matchMedia('(max-width: 1023px)'), mini = false, tick = false;
+    function upd() {
+      tick = false;
+      var on = mq.matches && mark.getBoundingClientRect().top < window.innerHeight * 0.6;
+      if (on === mini) return;
+      // высоту блока в потоке не меняем — иначе форма под ним прыгнет
+      if (on) col.style.minHeight = col.offsetHeight + 'px'; else col.style.minHeight = '';
+      mini = on; col.classList.toggle('is-mini', on);
+    }
+    function onScroll() { if (!tick) { tick = true; requestAnimationFrame(upd); } }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    upd();
+  })();
+
   var form = $('order-form');
   var engravingInput, nameInput, phoneInput, citySelect, consentInput, honeypot, submitBtn, summary, okBox, failBox;
   var errors = {};
@@ -638,7 +657,10 @@
       failBox.hidden = true;
       if (!validate()) {
         summary.hidden = false; summary.textContent = t.builder.errors.summary;
-        (errors.engraving ? engravingInput : errors.name ? nameInput : errors.phone ? phoneInput : errors.city ? citySelect : consentInput).focus();
+        var bad = errors.engraving ? engravingInput : errors.name ? nameInput : errors.phone ? phoneInput : errors.city ? citySelect : consentInput;
+        // по центру экрана — чтобы поле не пряталось под закреплённым макетом
+        bad.focus({ preventScroll: true });
+        bad.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
         return;
       }
       summary.hidden = true;

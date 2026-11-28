@@ -362,7 +362,7 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 
 /* «Почему Үркер»: слова проявляются при прокрутке */
 .ink .iw { transition: opacity .5s ease; }
-.m .ink .iw:not(.lit) { opacity: .14; }
+.m .ink .iw:not(.lit) { opacity: .65; } /* не бледнее — контраст ≥ 4.5:1 на бумаге */
 
 /* Блоки поднимаются при прокрутке, соседние — с задержкой */
 .m [data-r] { transition: opacity .9s var(--ease), transform 1.05s var(--ease-out); transition-delay: calc(var(--i, 0) * 110ms); }
@@ -671,3 +671,6 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 .hero-media .art:not(.is-photo) { aspect-ratio: 420 / 540; }
 .hero-swatches { min-height: 40px; }
 .sketch-note { min-height: 1.6em; } /* одна строка подписи «Макет…» */
+
+/* Только для экранного диктора */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

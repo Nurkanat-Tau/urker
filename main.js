@@ -354,6 +354,8 @@
     renderEngrExamples();
     document.querySelectorAll('.js-wa').forEach(function (a) { a.href = waLink(t.whatsappText); });
     document.querySelectorAll('.js-wa-business').forEach(function (a) { a.href = waLink(t.business.whatsappText); });
+    // Кнопки «Отправить в WhatsApp» на экранах заказа: пока заказа нет — обычная ссылка (ссылка без адреса — плохо для поиска)
+    if (!lastOrder) document.querySelectorAll('.js-order-wa').forEach(function (a) { a.href = waLink(t.whatsappText); });
     var ig = 'https://instagram.com/' + (CFG.instagram || '');
     document.querySelectorAll('.js-ig').forEach(function (a) { a.href = ig; });
     document.querySelectorAll('.js-ig-text').forEach(function (a) { a.textContent = '@' + (CFG.instagram || ''); });

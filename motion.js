@@ -138,12 +138,14 @@
     doc.addEventListener('visibilitychange', start);
   }
 
+  function srOnly(text) { var s = doc.createElement('span'); s.className = 'sr-only'; s.textContent = text; return s; }
+
   /* ---------- Первый экран: заголовок по словам, цена считается ---------- */
   function splitWords(node, cls) {
     if (!node || node.getAttribute('data-split') || node.children.length || !node.textContent.trim()) return false;
     var text = node.textContent.trim(), words = text.split(/\s+/);
-    node.setAttribute('aria-label', text);
     node.textContent = '';
+    node.appendChild(srOnly(text)); // экранный диктор читает фразу целиком (aria-label на span/p запрещён)
     words.forEach(function (w, i) {
       var outer = doc.createElement('span'); outer.className = 'w'; outer.setAttribute('aria-hidden', 'true');
       var inner = doc.createElement('span'); inner.textContent = w; inner.style.setProperty('--w', i);
@@ -173,7 +175,8 @@
       var tail = price.textContent.replace(/^[\s\S]*\d/, '');
       if (target > 0) {
         var t0 = 0, dur = 1300, delay = 650, done = false;
-        price.setAttribute('aria-label', price.textContent);
+        price.setAttribute('aria-hidden', 'true'); // цифры бегут — диктору отдаём итоговую цену отдельно
+        price.parentNode.insertBefore(srOnly(price.textContent), price.nextSibling);
         var fmt = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + tail; };
         // Настоящая цена стоит, пока не пошёл первый кадр анимации; при любой заминке — возвращается
         var finish = function () { if (!done) { done = true; price.textContent = fmt(target); } };
@@ -264,7 +267,7 @@
     var p = doc.querySelector('.story-text');
     if (!p || p.children.length || !p.textContent.trim()) return;
     var text = p.textContent.trim(), words = text.split(/\s+/), spans = [];
-    p.setAttribute('aria-label', text); p.textContent = '';
+    p.textContent = ''; p.appendChild(srOnly(text));
     words.forEach(function (w, i) {
       var s = doc.createElement('span'); s.className = 'iw'; s.textContent = w; s.setAttribute('aria-hidden', 'true');
       p.appendChild(s); spans.push(s);

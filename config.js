@@ -3,7 +3,7 @@ window.URKER_CONFIG = {
   price: 24900,                 // цена за 1 шт., ₸ [уточнить]
   whatsapp: '77085501378',      // номер WhatsApp, только цифры
   instagram: 'urker_store_kz',  // Instagram без @
-  appsScriptUrl: '',            // ссылка на Google Apps Script (см. README)
+  appsScriptUrl: 'https://script.google.com/macros/s/AKfycbyvSjjLhNt4o9Hy-divKttwz14SLUUxZvZaxMAvrAn6hl7NeMqAK5z4oq1mOyPQPVx-/exec', // Google Apps Script «Ürker — заказы и голоса» (см. README)
 
   maxQty: 9,                    // больше — через блок «Для компаний»
   maxEngraving: 20,             // символов гравировки

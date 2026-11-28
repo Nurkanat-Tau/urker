@@ -38,7 +38,7 @@
   var MAX_QTY = CFG.maxQty || 9;
   var MAX_LEN = CFG.maxEngraving || 20;
   // Только кириллица и латиница (их умеют шрифты гравировки); знаки — те же, что проверяет Apps Script
-  var ENGRAVING_OK = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{M}\p{N} .,\-&'’]*$/u;
+  var ENGRAVING_OK = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{M}\p{N} .,\-&'’!?«»"]*$/u;
 
   document.documentElement.classList.add('js');
 

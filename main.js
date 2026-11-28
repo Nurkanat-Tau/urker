@@ -134,6 +134,13 @@
     n.textContent = t.models.thanks; n.classList.add('is-on');
     clearTimeout(thanksTimer); thanksTimer = setTimeout(function () { n.classList.remove('is-on'); }, 2600);
   }
+  // Семь искр, как звёзды Үркер, когда человек отмечает «Нравится»
+  function burst(btn) {
+    var box = el('span', 'burst'); box.setAttribute('aria-hidden', 'true');
+    for (var i = 0; i < 7; i++) { var s = el('i'); s.style.setProperty('--a', (i * 51.4 - 90) + 'deg'); s.style.setProperty('--d', (22 + (i % 3) * 8) + 'px'); box.appendChild(s); }
+    btn.appendChild(box);
+    setTimeout(function () { box.remove(); }, 800);
+  }
   function checkIcon() { return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'; }
   function renderModels() {
     var grid = $('model-grid');
@@ -200,7 +207,7 @@
         var on = !mine.colors[shown];
         mine.colors[shown] = on;
         sendVote(m.id, shown, on); saveLikes(); refresh();
-        if (on) sayThanks();
+        if (on) { sayThanks(); burst(like); }
       });
       pick.addEventListener('click', function () {
         ['model', 'color'].forEach(function (name) {
@@ -445,6 +452,8 @@
     var counter = $('engraving-counter');
     counter.textContent = t.builder.counter.replace('{n}', n).replace('{max}', MAX_LEN);
     counter.classList.toggle('is-full', n >= MAX_LEN);
+    // Шрифт нужен, только когда есть гравировка
+    var ff = $('font-field'); if (ff) ff.classList.toggle('is-collapsed', n === 0);
     $('qty-value').textContent = state.qty;
     $('qty-minus').disabled = state.qty <= 1;
     $('qty-plus').disabled = state.qty >= MAX_QTY;
@@ -510,7 +519,7 @@
       .replace('{model}', modelName(o.model) || 'Ürker Executive')
       .replace('{color}', c[lang])
       .replace('{engraving}', o.engraving ? '«' + o.engraving + '»' : t.builder.noEngraving)
-      .replace('{font}', f[lang])
+      .replace('{font}', o.engraving ? f[lang] : '—')
       .replace('{qty}', o.qty)
       .replace('{sum}', money(o.sum))
       .replace('{name}', o.name)
@@ -520,6 +529,8 @@
   function scriptUrl() {
     var test = params.get('testScript');
     if (isLocal && test && test.charAt(0) === '/') return test;
+    // На своём компьютере (localhost) в настоящую Таблицу не пишем: проверка — через ?testScript=… или ?live=1
+    if (isLocal && !params.has('live')) return '/__mock-script?mode=ok';
     return CFG.appsScriptUrl;
   }
 

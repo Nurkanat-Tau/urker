@@ -33,7 +33,8 @@
   var t = C.kk;
 
   // Состояние конструктора
-  var state = { color: C.colors[0].id, engraving: '', font: C.engravingFonts[0].id, qty: 1 };
+  var MODELS = CFG.models || [];
+  var state = { model: MODELS.length ? MODELS[0].id : '', color: C.colors[0].id, engraving: '', font: C.engravingFonts[0].id, qty: 1 };
   var MAX_QTY = CFG.maxQty || 9;
   var MAX_LEN = CFG.maxEngraving || 20;
   var ENGRAVING_OK = /^[\p{L}\p{N} .,\-&'’]*$/u;
@@ -45,6 +46,7 @@
   try {
     var savedOrder = JSON.parse(sessionStorage.getItem(ORDER_KEY) || 'null');
     if (savedOrder) {
+      if (MODELS.some(function (m) { return m.id === savedOrder.model; })) state.model = savedOrder.model;
       if (C.colors.some(function (c) { return c.id === savedOrder.color; })) state.color = savedOrder.color;
       if (C.engravingFonts.some(function (f) { return f.id === savedOrder.font; })) state.font = savedOrder.font;
       if (typeof savedOrder.engraving === 'string' && ENGRAVING_OK.test(savedOrder.engraving)) state.engraving = Array.from(savedOrder.engraving).slice(0, MAX_LEN).join('');
@@ -81,11 +83,13 @@
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) setText(n, text); return n; }
   function waLink(text) { return 'https://wa.me/' + String(CFG.whatsapp || '').replace(/\D/g, '') + '?text=' + encodeURIComponent(text); }
   function colorById(id) { return C.colors.filter(function (c) { return c.id === id; })[0] || C.colors[0]; }
+  function modelName(id) { var m = ((t.models && t.models.items) || []).filter(function (x) { return x.id === id; })[0]; return m ? m.name : ''; }
   function fontById(id) { return C.engravingFonts.filter(function (f) { return f.id === id; })[0] || C.engravingFonts[0]; }
 
   /* ---------- Картинки: макеты или настоящие фото ---------- */
 
-  var ART_SIZE = { hero: [420, 540], openLed: [680, 560], charging: [520, 600], engraving: [600, 400], colors: [870, 420] };
+  // Размеры фото (width/height в разметке — чтобы страница не прыгала при загрузке)
+  var ART_SIZE = { hero: [800, 600], openLed: [680, 560], charging: [960, 720], engraving: [600, 400], colors: [870, 420] };
   function artFor(key) {
     var black = C.colors[0].hex, serif = C.engravingFonts[0].css;
     switch (key) {
@@ -100,13 +104,93 @@
   function renderArt(box, key) {
     if (CFG.useRealPhotos && CFG.photos && CFG.photos[key]) {
       var img = document.createElement('img');
-      img.src = ROOT + CFG.photos[key]; // на русской странице (/ru/) путь на уровень выше img.width = ART_SIZE[key][0]; img.height = ART_SIZE[key][1];
+      img.src = ROOT + CFG.photos[key]; // на русской странице (/ru/) путь на уровень выше
+      img.width = ART_SIZE[key][0]; img.height = ART_SIZE[key][1];
       img.alt = box.getAttribute('aria-label') || ''; img.decoding = 'async';
-      if (key !== 'hero') img.loading = 'lazy';
+      if (key === 'hero') img.setAttribute('fetchpriority', 'high'); else img.loading = 'lazy';
+      box.classList.add('is-photo');
       box.removeAttribute('role'); box.textContent = ''; box.appendChild(img);
     } else {
       box.innerHTML = artFor(key);
     }
+  }
+
+  /* ---------- Модели и голоса «нравится» (config.js → models) ---------- */
+  // Отметки хранятся у посетителя (localStorage) и анонимно уходят в Таблицу: модель, цвет, +1/−1. Без имён и номеров.
+  var LIKES_KEY = 'urker-likes';
+  var likes = (function () { try { return JSON.parse(localStorage.getItem(LIKES_KEY) || '{}') || {}; } catch (e) { return {}; } })();
+  function saveLikes() { try { localStorage.setItem(LIKES_KEY, JSON.stringify(likes)); } catch (e) { /* Instagram может запрещать */ } }
+  function sendVote(model, color, on) {
+    var url = scriptUrl();
+    if (!url) return;
+    try {
+      fetch(url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ kind: 'vote', model: model, color: color || '', on: on ? 1 : -1, lang: lang, source: source }) }).catch(function () { /* не страшно */ });
+    } catch (e) { /* ничего */ }
+  }
+  var thanksTimer = 0;
+  function sayThanks() {
+    var n = $('models-thanks'); if (!n) return;
+    n.textContent = t.models.thanks; n.classList.add('is-on');
+    clearTimeout(thanksTimer); thanksTimer = setTimeout(function () { n.classList.remove('is-on'); }, 2600);
+  }
+  function checkIcon() { return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'; }
+  function renderModels() {
+    var grid = $('model-grid');
+    if (!grid) return;
+    var section = grid.closest('section');
+    if (section) section.hidden = !MODELS.length || !t.models;
+    if (!MODELS.length || !t.models) return;
+    grid.textContent = '';
+    MODELS.forEach(function (m) {
+      var txt = t.models.items.filter(function (x) { return x.id === m.id; })[0];
+      if (!txt) return;
+      var mine = likes[m.id] || (likes[m.id] = { on: false, colors: {} });
+      var card = el('article', 'model-card');
+      var fig = el('figure', 'model-photo');
+      var img = document.createElement('img');
+      img.src = ROOT + m.photo; img.width = 760; img.height = 570; img.alt = txt.imageAlt || txt.name; img.loading = 'lazy'; img.decoding = 'async';
+      fig.appendChild(img); card.appendChild(fig);
+      var body = el('div', 'model-body');
+      var head = el('div', 'model-head');
+      head.appendChild(el('h3', null, txt.name));
+      var like = el('button', 'like-btn'); like.type = 'button';
+      like.innerHTML = checkIcon(); like.appendChild(el('span', null, t.models.like));
+      like.setAttribute('aria-pressed', mine.on ? 'true' : 'false');
+      like.setAttribute('aria-label', t.models.like + ': ' + txt.name);
+      head.appendChild(like); body.appendChild(head);
+      body.appendChild(el('p', 'model-text', txt.text));
+      var clId = 'mc-' + m.id;
+      var cl = el('p', 'model-colors-label', t.models.colorsLabel); cl.id = clId; body.appendChild(cl);
+      var row = el('div', 'model-colors'); row.setAttribute('role', 'group'); row.setAttribute('aria-labelledby', clId);
+      C.colors.forEach(function (c) {
+        var b = el('button', 'vote-swatch'); b.type = 'button';
+        b.setAttribute('aria-pressed', mine.colors[c.id] ? 'true' : 'false');
+        b.setAttribute('aria-label', c[lang]); b.title = c[lang];
+        var dot = el('span'); dot.style.background = c.hex; b.appendChild(dot);
+        b.insertAdjacentHTML('beforeend', checkIcon());
+        b.addEventListener('click', function () {
+          var on = !mine.colors[c.id];
+          mine.colors[c.id] = on; b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          sendVote(m.id, c.id, on);
+          if (on && !mine.on) { mine.on = true; like.setAttribute('aria-pressed', 'true'); sendVote(m.id, '', true); }
+          saveLikes(); if (on) sayThanks();
+        });
+        row.appendChild(b);
+      });
+      like.addEventListener('click', function () {
+        mine.on = !mine.on; like.setAttribute('aria-pressed', mine.on ? 'true' : 'false');
+        sendVote(m.id, '', mine.on); saveLikes(); if (mine.on) sayThanks();
+      });
+      body.appendChild(row);
+      var pick = el('a', 'model-order', t.models.order); pick.href = '#order';
+      pick.addEventListener('click', function () {
+        var input = document.querySelector('input[name="model"][value="' + m.id + '"]');
+        if (input) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      body.appendChild(pick);
+      card.appendChild(body); grid.appendChild(card);
+    });
   }
 
   /* ---------- Списки из content.js ---------- */
@@ -168,6 +252,9 @@
       var code = b.getAttribute('data-lang'); b.textContent = C.langButtons[code]; b.setAttribute('aria-pressed', code === lang ? 'true' : 'false');
     });
 
+    // Подписи фото обновляем вместе с языком
+    document.querySelectorAll('[data-art] > img').forEach(function (img) { img.alt = img.parentNode.getAttribute('aria-label') || ''; });
+    renderModels();
     document.querySelectorAll('.js-price').forEach(function (n) { n.textContent = money(CFG.price); });
     var colorList = $('color-list');
     if (colorList && t.specs && t.specs.colorsLabel) {
@@ -263,6 +350,18 @@
   var samplesOn = false;
 
   function renderBuilder() {
+    // Модели
+    var mf = $('model-field'), mc = $('model-choices');
+    if (mf && mc && MODELS.length && t.models) {
+      mf.hidden = false; mc.textContent = '';
+      MODELS.forEach(function (m) {
+        var label = el('label', 'choice');
+        var input = document.createElement('input'); input.type = 'radio'; input.name = 'model'; input.value = m.id; input.checked = m.id === state.model;
+        input.addEventListener('change', function () { state.model = m.id; updatePreview(); });
+        label.appendChild(input); label.appendChild(el('span', 'sample', modelName(m.id)));
+        mc.appendChild(label);
+      });
+    }
     // Цвета
     var sw = $('swatches'); sw.textContent = '';
     C.colors.forEach(function (c) {
@@ -296,6 +395,7 @@
     var c = colorById(state.color), f = fontById(state.font);
     $('preview').innerHTML = ART.hero({ color: c.hex, text: state.engraving, font: f.css });
     $('color-name').textContent = c[lang];
+    var mn = $('model-name'); if (mn) mn.textContent = modelName(state.model);
     $('preview-color').textContent = c[lang];
     $('preview-font').textContent = f[lang];
     var n = Array.from(state.engraving).length;
@@ -364,6 +464,7 @@
     var cityLabel = o.cityIndex > 0 ? t.cities[o.cityIndex - 1] : o.city;
     return t.builder.waOrder
       .replace('{order}', o.id ? t.builder.orderLabel + ' ' + o.id : t.builder.noId)
+      .replace('{model}', modelName(o.model) || 'Ürker Executive')
       .replace('{color}', c[lang])
       .replace('{engraving}', o.engraving ? '«' + o.engraving + '»' : t.builder.noEngraving)
       .replace('{font}', f[lang])
@@ -431,14 +532,14 @@
 
       var c = colorById(state.color);
       lastOrder = {
-        id: '', color: state.color, engraving: state.engraving.trim(), font: state.font, qty: state.qty,
+        id: '', model: state.model, color: state.color, engraving: state.engraving.trim(), font: state.font, qty: state.qty,
         sum: CFG.price * state.qty, name: nameInput.value.trim().slice(0, 80), city: citySelect.value, cityIndex: citySelect.selectedIndex,
       };
       if (honeypot.value) { showOk(); return; } // бот — ничего не отправляем
 
       var payload = {
         name: lastOrder.name, phone: '+7' + phoneDigits(phoneInput.value), city: lastOrder.city,
-        color: C.ru && c.ru, colorId: c.id, engraving: lastOrder.engraving, font: fontById(state.font).ru,
+        model: state.model, color: C.ru && c.ru, colorId: c.id, engraving: lastOrder.engraving, font: fontById(state.font).ru,
         qty: lastOrder.qty, sum: lastOrder.sum, lang: lang, source: source, website: honeypot.value,
       };
 

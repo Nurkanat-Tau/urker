@@ -290,7 +290,7 @@
   /* ---------- Плавное появление блоков ---------- */
   function reveals() {
     var groups = [
-      ['.feature-list', '.feature'], ['.specs-grid', '.colors-figure'], ['.spec', '.spec > div'],
+      ['.feature-list', '.feature'], ['.model-grid', '.model-card'], ['.specs-grid', '.colors-figure'], ['.spec', '.spec > div'],
       ['.step-list', 'li'], ['.faq-list', 'details'], ['.business-inner', '.business-inner > *'],
       ['.footer-inner', '.footer-inner > *'], ['.builder-col', '.builder-intro'],
     ];

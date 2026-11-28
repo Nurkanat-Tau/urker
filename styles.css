@@ -457,3 +457,52 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .sky, .progress { display: none; }
   .m [data-r], .m .split .w > span, .m .hero *, .m .ink .iw, .m .cn circle { opacity: 1 !important; transform: none !important; animation: none !important; }
 }
+
+/* ---------- Фото (фабрика): первый экран, карточка, галерея ---------- */
+.art.is-photo img { width: 100%; height: auto; }
+.hero-media .art.is-photo { max-width: 300px; border-radius: 6px; overflow: hidden; -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, #000 62%, transparent 100%); mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, #000 62%, transparent 100%); }
+.feature .art.is-photo { background: #0C0C0C; }
+.feature .art.is-photo img { width: 100%; height: 100%; object-fit: cover; }
+/* ---------- Модели на выбор: «нравится» по модели и цветам ---------- */
+.models-intro { color: var(--text-soft); max-width: 36em; margin: -14px 0 26px; }
+.model-grid { display: grid; gap: 18px; }
+.model-card { background: var(--bg-2); border: 1px solid var(--rule); display: grid; transition: border-color .3s; }
+.model-card:has(.like-btn[aria-pressed="true"]) { border-color: rgba(184,151,90,.55); }
+.model-photo { margin: 0; overflow: hidden; aspect-ratio: 4 / 3; background: #0C0C0C; }
+.model-photo img { width: 100%; height: 100%; object-fit: cover; transition: transform .9s var(--ease-out, ease); }
+@media (hover: hover) { .model-card:hover .model-photo img { transform: scale(1.04); } }
+.model-body { padding: 16px 16px 18px; }
+.model-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.model-head h3 { font-size: 24px; }
+.model-text { color: var(--text-soft); font-size: 15px; margin-bottom: 14px; }
+.model-colors-label { font-size: 14px; color: var(--text-soft); margin-bottom: 8px; }
+.model-colors { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.like-btn { appearance: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; background: transparent; color: var(--text); border: 1px solid var(--field); cursor: pointer; font-size: 15px; transition: background-color .2s, color .2s, border-color .2s, transform .15s; }
+.like-btn svg { width: 18px; height: 18px; opacity: .35; transition: opacity .2s, transform .3s var(--ease-out, ease); }
+.like-btn:hover { border-color: var(--brass); }
+.like-btn[aria-pressed="true"] { background: var(--brass); border-color: var(--brass); color: #121212; }
+.like-btn[aria-pressed="true"] svg { opacity: 1; animation: tickPop .4s var(--ease-out, ease); }
+.like-btn:active, .vote-swatch:active { transform: scale(.95); }
+.vote-swatch { appearance: none; position: relative; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 1px solid #4A4743; background: transparent; cursor: pointer; display: grid; place-items: center; transition: border-color .2s, transform .15s; }
+.vote-swatch span { width: 32px; height: 32px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+.vote-swatch svg { position: absolute; width: 20px; height: 20px; color: #fff; opacity: 0; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); transition: opacity .2s; }
+.vote-swatch[aria-pressed="true"] { border: 2px solid var(--brass); }
+.vote-swatch[aria-pressed="true"] svg { opacity: 1; animation: tickPop .4s var(--ease-out, ease); }
+@keyframes tickPop { 0% { transform: scale(.3); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.model-order { display: inline-flex; align-items: center; min-height: 44px; color: var(--brass-light); font-size: 15px; }
+.models-note { color: var(--text-soft); font-size: 13px; margin-top: 18px; }
+.models-thanks { min-height: 1.6em; margin-top: 6px; color: var(--brass-light); font-size: 15px; opacity: 0; transition: opacity .3s; }
+.models-thanks.is-on { opacity: 1; }
+@media (min-width: 700px) {
+  .model-grid { grid-template-columns: repeat(2, 1fr); gap: 22px; }
+  .hero-media .art.is-photo { max-width: 460px; }
+}
+@media (min-width: 1100px) {
+  .model-grid { grid-template-columns: repeat(4, 1fr); }
+  .model-head h3 { font-size: 22px; }
+  .model-head { flex-wrap: wrap; }
+  .model-colors { gap: 7px; }
+  .vote-swatch { width: 38px; height: 38px; }
+  .vote-swatch span { width: 28px; height: 28px; }
+}
+@media (min-width: 1024px) { .hero-media .art.is-photo { max-width: 600px; } }

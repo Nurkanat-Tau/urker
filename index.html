@@ -35,7 +35,7 @@
   <link rel="preload" href="fonts/lora-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/golos-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/golos-cyrillic-ext.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=20261128c">
+  <link rel="stylesheet" href="styles.css?v=20261128e">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -122,6 +122,17 @@
       </div>
     </section>
 
+    <!-- 3а. Модели на выбор: «нравится» по модели и цветам — голоса в Таблицу (config.js → models) -->
+    <section class="section models" id="models" aria-labelledby="models-title">
+      <div class="wrap">
+        <h2 id="models-title" data-t="models.title"></h2>
+        <p class="models-intro" data-t="models.intro"></p>
+        <div class="model-grid" id="model-grid"></div>
+        <p class="models-note" data-t="models.note"></p>
+        <p class="models-thanks" id="models-thanks" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
     <div class="divider" aria-hidden="true"><svg viewBox="0 0 64 40"><use href="#stars"/></svg></div>
 
     <!-- 4. Характеристики -->
@@ -160,6 +171,11 @@
 
           <form id="order-form" novalidate>
             <p class="form-summary" id="form-summary" role="alert" hidden></p>
+
+            <fieldset class="field" id="model-field" hidden>
+              <legend><span data-t="builder.modelLabel"></span>: <strong id="model-name"></strong></legend>
+              <div class="choices" id="model-choices"></div>
+            </fieldset>
 
             <fieldset class="field">
               <legend><span data-t="builder.colorLabel"></span>: <strong id="color-name"></strong></legend>
@@ -316,10 +332,10 @@
     </div>
   </noscript>
 
-  <script src="config.js?v=20261128c"></script>
-  <script src="content.js?v=20261128c"></script>
-  <script src="art.js?v=20261128c"></script>
-  <script src="main.js?v=20261128c"></script>
-  <script src="motion.js?v=20261128c"></script>
+  <script src="config.js?v=20261128e"></script>
+  <script src="content.js?v=20261128e"></script>
+  <script src="art.js?v=20261128e"></script>
+  <script src="main.js?v=20261128e"></script>
+  <script src="motion.js?v=20261128e"></script>
 </body>
 </html>

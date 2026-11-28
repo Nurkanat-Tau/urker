@@ -290,7 +290,7 @@
   /* ---------- Плавное появление блоков ---------- */
   function reveals() {
     var groups = [
-      ['.feature-list', '.feature'], ['.model-grid', '.model-card'], ['.specs-grid', '.colors-figure'], ['.spec', '.spec > div'],
+      ['.feature-list', '.feature'], ['.model-grid', '.model-card'], ['.color-grid', '.color-tile'], ['.spec', '.spec > div'],
       ['.step-list', 'li'], ['.faq-list', 'details'], ['.business-inner', '.business-inner > *'],
       ['.footer-inner', '.footer-inner > *'], ['.builder-col', '.builder-intro'],
     ];
@@ -372,17 +372,7 @@
 
   /* ---------- Пять цветов: веер из стопки; нажатие выбирает цвет в конструкторе ---------- */
   function colorsPick() {
-    $$('.color-list > *').forEach(function (n, i) { n.style.setProperty('--k', i); });
-    $$('.art-colors .u-cw').forEach(function (g) {
-      g.addEventListener('click', function () {
-        var input = doc.querySelector('input[name="color"][value="' + g.getAttribute('data-color') + '"]');
-        if (!input) return;
-        input.checked = true;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        var order = doc.getElementById('order');
-        if (order) order.scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
-      });
-    });
+    // выбор цвета по плитке делает main.js (renderColorGrid); здесь ничего не нужно
   }
 
   /* ---------- Конструктор: обложка «переворачивается» при смене цвета, числа оживают ---------- */

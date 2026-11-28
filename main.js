@@ -145,51 +145,95 @@
     MODELS.forEach(function (m) {
       var txt = t.models.items.filter(function (x) { return x.id === m.id; })[0];
       if (!txt) return;
-      var mine = likes[m.id] || (likes[m.id] = { on: false, colors: {} });
+      // голоса: likes[модель].colors[цвет] = true
+      var mine = likes[m.id] || (likes[m.id] = { colors: {} });
+      if (!mine.colors) mine.colors = {};
+      var shown = C.colors[0].id;
       var card = el('article', 'model-card');
-      var fig = el('figure', 'model-photo');
-      var img = document.createElement('img');
-      img.src = ROOT + m.photo; img.width = 760; img.height = 570; img.alt = txt.imageAlt || txt.name; img.loading = 'lazy'; img.decoding = 'async';
-      fig.appendChild(img); card.appendChild(fig);
+      var art = el('div', 'model-art studio'); art.setAttribute('role', 'img');
+      card.appendChild(art);
       var body = el('div', 'model-body');
       var head = el('div', 'model-head');
       head.appendChild(el('h3', null, txt.name));
-      var like = el('button', 'like-btn'); like.type = 'button';
-      like.innerHTML = checkIcon(); like.appendChild(el('span', null, t.models.like));
-      like.setAttribute('aria-pressed', mine.on ? 'true' : 'false');
-      like.setAttribute('aria-label', t.models.like + ': ' + txt.name);
-      head.appendChild(like); body.appendChild(head);
+      var colorName = el('span', 'model-color-name');
+      head.appendChild(colorName); body.appendChild(head);
       body.appendChild(el('p', 'model-text', txt.text));
-      var clId = 'mc-' + m.id;
-      var cl = el('p', 'model-colors-label', t.models.colorsLabel); cl.id = clId; body.appendChild(cl);
-      var row = el('div', 'model-colors'); row.setAttribute('role', 'group'); row.setAttribute('aria-labelledby', clId);
+      var row = el('div', 'model-colors'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', t.models.colorsLabel + ' — ' + txt.name);
+      var swatches = {};
       C.colors.forEach(function (c) {
-        var b = el('button', 'vote-swatch'); b.type = 'button';
-        b.setAttribute('aria-pressed', mine.colors[c.id] ? 'true' : 'false');
-        b.setAttribute('aria-label', c[lang]); b.title = c[lang];
-        var dot = el('span'); dot.style.background = c.hex; b.appendChild(dot);
-        b.insertAdjacentHTML('beforeend', checkIcon());
-        b.addEventListener('click', function () {
-          var on = !mine.colors[c.id];
-          mine.colors[c.id] = on; b.setAttribute('aria-pressed', on ? 'true' : 'false');
-          sendVote(m.id, c.id, on);
-          if (on && !mine.on) { mine.on = true; like.setAttribute('aria-pressed', 'true'); sendVote(m.id, '', true); }
-          saveLikes(); if (on) sayThanks();
-        });
-        row.appendChild(b);
-      });
-      like.addEventListener('click', function () {
-        mine.on = !mine.on; like.setAttribute('aria-pressed', mine.on ? 'true' : 'false');
-        sendVote(m.id, '', mine.on); saveLikes(); if (mine.on) sayThanks();
+        var sb = el('button', 'vote-swatch'); sb.type = 'button'; sb.title = c[lang];
+        var dot = el('span'); dot.style.background = c.hex; sb.appendChild(dot);
+        sb.insertAdjacentHTML('beforeend', checkIcon());
+        sb.addEventListener('click', function () { show(c.id, true); });
+        swatches[c.id] = sb; row.appendChild(sb);
       });
       body.appendChild(row);
+      var actions = el('div', 'model-actions');
+      var like = el('button', 'like-btn'); like.type = 'button';
+      like.innerHTML = checkIcon(); var likeText = el('span', null, t.models.like); like.appendChild(likeText);
       var pick = el('a', 'model-order', t.models.order); pick.href = '#order';
-      pick.addEventListener('click', function () {
-        var input = document.querySelector('input[name="model"][value="' + m.id + '"]');
-        if (input) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
-      });
-      body.appendChild(pick);
+      actions.appendChild(like); actions.appendChild(pick); body.appendChild(actions);
       card.appendChild(body); grid.appendChild(card);
+
+      function show(colorId, animate) {
+        shown = colorId;
+        var c = colorById(colorId);
+        art.innerHTML = ART.hero({ model: m.id, color: c.hex });
+        art.setAttribute('aria-label', txt.name + ', ' + c[lang]);
+        if (animate) { art.classList.remove('swap'); void art.offsetWidth; art.classList.add('swap'); }
+        colorName.textContent = c[lang];
+        refresh();
+      }
+      function refresh() {
+        C.colors.forEach(function (c) {
+          var sb = swatches[c.id], liked = !!mine.colors[c.id];
+          sb.setAttribute('aria-pressed', c.id === shown ? 'true' : 'false');
+          sb.classList.toggle('is-liked', liked);
+          sb.setAttribute('aria-label', c[lang] + (liked ? ' — ' + t.models.like.toLowerCase() : ''));
+        });
+        var on = !!mine.colors[shown];
+        like.setAttribute('aria-pressed', on ? 'true' : 'false');
+        like.setAttribute('aria-label', t.models.like + ': ' + txt.name + ', ' + colorById(shown)[lang]);
+        card.classList.toggle('is-liked', Object.keys(mine.colors).some(function (k) { return mine.colors[k]; }));
+      }
+      like.addEventListener('click', function () {
+        var on = !mine.colors[shown];
+        mine.colors[shown] = on;
+        sendVote(m.id, shown, on); saveLikes(); refresh();
+        if (on) sayThanks();
+      });
+      pick.addEventListener('click', function () {
+        ['model', 'color'].forEach(function (name) {
+          var input = document.querySelector('input[name="' + name + '"][value="' + (name === 'model' ? m.id : shown) + '"]');
+          if (input) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
+        });
+      });
+      // первым показываем цвет, который человек уже отметил
+      var firstLiked = C.colors.filter(function (c) { return mine.colors[c.id]; })[0];
+      show(firstLiked ? firstLiked.id : shown, false);
+    });
+  }
+
+  /* ---------- Пять цветов: сетка «как в студии»; нажатие выбирает цвет в конструкторе ---------- */
+  function renderColorGrid() {
+    var box = $('color-grid'), title = $('color-grid-title');
+    if (!box) return;
+    if (title && t.specs.colorsLabel) title.textContent = t.specs.colorsLabel.replace('{n}', C.colors.length).replace(/:$/, '');
+    box.textContent = '';
+    C.colors.forEach(function (c, i) {
+      var tile = el('button', 'color-tile'); tile.type = 'button';
+      tile.style.setProperty('--i', i);
+      tile.setAttribute('aria-label', t.builder.colorLabel + ': ' + c[lang]);
+      var art = el('span', 'color-art studio'); art.setAttribute('aria-hidden', 'true');
+      art.innerHTML = ART.hero({ model: 'classic', color: c.hex });
+      tile.appendChild(art);
+      tile.appendChild(el('span', 'color-tile-name', c[lang]));
+      tile.addEventListener('click', function () {
+        var input = document.querySelector('input[name="color"][value="' + c.id + '"]');
+        if (input) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
+        var order = $('order'); if (order) order.scrollIntoView({ behavior: 'smooth' });
+      });
+      box.appendChild(tile);
     });
   }
 
@@ -256,15 +300,7 @@
     document.querySelectorAll('[data-art] > img').forEach(function (img) { img.alt = img.parentNode.getAttribute('aria-label') || ''; });
     renderModels();
     document.querySelectorAll('.js-price').forEach(function (n) { n.textContent = money(CFG.price); });
-    var colorList = $('color-list');
-    if (colorList && t.specs && t.specs.colorsLabel) {
-      colorList.textContent = '';
-      colorList.appendChild(el('span', 'color-list-label', t.specs.colorsLabel.replace('{n}', C.colors.length)));
-      C.colors.forEach(function (c) {
-        var item = el('span', 'color-item'); var dot = el('i'); dot.style.background = c.hex;
-        item.appendChild(dot); item.appendChild(document.createTextNode(c[lang])); colorList.appendChild(item);
-      });
-    }
+    renderColorGrid();
     document.querySelectorAll('.js-wa').forEach(function (a) { a.href = waLink(t.whatsappText); });
     document.querySelectorAll('.js-wa-business').forEach(function (a) { a.href = waLink(t.business.whatsappText); });
     var ig = 'https://instagram.com/' + (CFG.instagram || '');
@@ -393,7 +429,7 @@
 
   function updatePreview() {
     var c = colorById(state.color), f = fontById(state.font);
-    $('preview').innerHTML = ART.hero({ color: c.hex, text: state.engraving, font: f.css });
+    $('preview').innerHTML = ART.hero({ model: state.model, color: c.hex, text: state.engraving, font: f.css });
     $('color-name').textContent = c[lang];
     var mn = $('model-name'); if (mn) mn.textContent = modelName(state.model);
     $('preview-color').textContent = c[lang];

@@ -69,8 +69,17 @@
         '<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#FFF4DC" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>' +
       '<linearGradient id="' + ids.light + '" x1="0" y1="0" x2="1" y2="1">' +
         '<stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>' +
+      // металл застёжек и кнопок
+      '<linearGradient id="' + ids.metal + '" x1="0" y1="0" x2="1" y2="1">' +
+        '<stop offset="0" stop-color="#F4EEE2"/><stop offset=".45" stop-color="#B9AE9A"/><stop offset=".55" stop-color="#8F8472"/><stop offset="1" stop-color="#E6DFD2"/></linearGradient>' +
+      // тёплый свет лампы
+      '<radialGradient id="' + ids.lamp + '" cx=".5" cy="0" r="1">' +
+        '<stop offset="0" stop-color="#FFF3D1" stop-opacity=".75"/><stop offset="1" stop-color="#FFF3D1" stop-opacity="0"/></radialGradient>' +
     '</defs>';
   }
+
+  // Модели (id совпадают с config.js → models): classic, envelope, organizer, lamp
+  var MODEL_IDS = ['classic', 'envelope', 'organizer', 'lamp'];
 
   /*
    * Закрытая обложка. Координаты: обложка 300 × 424 (A5) в точке (x, y).
@@ -78,30 +87,86 @@
    */
   function coverGroup(o, ids, x, y) {
     var w = 300, h = 424, c = o.color || '#1A1A1A';
+    var model = MODEL_IDS.indexOf(o.model) > -1 ? o.model : 'classic';
+    var r = model === 'organizer' ? 22 : 9;               // у органайзера на молнии углы круглее
+    var shape = function (extra) { return '<rect width="' + w + '" height="' + h + '" rx="' + r + '"' + (extra || '') + '/>'; };
     var g = '<g transform="translate(' + x + ' ' + y + ')">';
-    // блок страниц справа
-    g += '<rect x="6" y="4" width="' + w + '" height="' + h + '" rx="8" fill="#E9E2D4"/>';
-    g += '<path d="M' + (w + 1) + ' 14 V' + (h - 4) + ' M' + (w + 3) + ' 14 V' + (h - 4) + '" stroke="#C9BFAE" stroke-width=".6"/>';
-    // обложка
-    g += '<rect width="' + w + '" height="' + h + '" rx="8" fill="' + c + '"/>';
-    g += '<rect width="' + w + '" height="' + h + '" rx="8" fill="' + c + '" filter="url(#' + ids.grain + ')"/>';
-    g += '<rect width="' + w + '" height="' + h + '" rx="8" fill="url(#' + ids.light + ')"/>';
+
+    // лампа выдвигается из-под обложки (рисуем до обложки, чтобы она была «внутри»)
+    if (model === 'lamp') {
+      g += '<path d="M' + (w - 70) + ' 30 C' + (w - 70) + ' -30 ' + (w - 40) + ' -62 ' + (w - 4) + ' -58" fill="none" stroke="#1E1E1E" stroke-width="6" stroke-linecap="round"/>';
+      g += '<path d="M' + (w - 70) + ' 30 C' + (w - 70) + ' -30 ' + (w - 40) + ' -62 ' + (w - 4) + ' -58" fill="none" stroke="#5A5A5A" stroke-width="1.4" stroke-linecap="round" opacity=".6"/>';
+      g += '<rect x="' + (w - 14) + '" y="-68" width="44" height="16" rx="8" fill="#232323" transform="rotate(14 ' + (w + 8) + ' -60)"/>';
+      g += '<rect x="' + (w - 10) + '" y="-56" width="36" height="3" rx="1.5" fill="#FFF6DD" transform="rotate(14 ' + (w + 8) + ' -60)"/>';
+      g += '<path d="M' + (w - 12) + ' -50 L' + (w - 40) + ' 10 L' + (w + 50) + ' 10 L' + (w + 26) + ' -44 Z" fill="url(#' + ids.lamp + ')" opacity=".55"/>';
+    }
+
+    // блок страниц справа и снизу
+    if (model !== 'organizer') g += '<rect x="6" y="4" width="' + w + '" height="' + h + '" rx="' + r + '" fill="#ECE5D7"/>';
+    g += '<path d="M' + (w + 1.5) + ' ' + (r + 6) + ' V' + (h - r) + ' M' + (w + 3.5) + ' ' + (r + 6) + ' V' + (h - r) + '" stroke="#CFC5B3" stroke-width=".7"/>';
+    // обложка: цвет, фактура кожи, свет, тонкий тёмный кант
+    g += shape(' fill="' + c + '"');
+    g += shape(' fill="' + c + '" filter="url(#' + ids.grain + ')"');
+    g += shape(' fill="url(#' + ids.light + ')"');
+    g += shape(' fill="none" stroke="' + shade(c, -0.45) + '" stroke-width="2" opacity=".55"');
+    g += '<path d="M' + (r + 2) + ' 1.2 H' + (w - r - 2) + '" stroke="#fff" stroke-opacity=".16" stroke-width="1.2" stroke-linecap="round"/>';
     // блик: полоса света за краем обложки, на сайте проезжает по ней (motion.js / styles.css)
-    g += '<clipPath id="' + ids.clip + '"><rect width="' + w + '" height="' + h + '" rx="8"/></clipPath>';
+    g += '<clipPath id="' + ids.clip + '">' + shape() + '</clipPath>';
     g += '<g clip-path="url(#' + ids.clip + ')"><g class="u-sheen"><rect x="-200" y="-60" width="130" height="' + (h + 120) + '" fill="url(#' + ids.sheen + ')" transform="skewX(-16)"/></g></g>';
-    // корешок и строчка
-    g += '<rect width="22" height="' + h + '" rx="8" fill="#000" opacity=".22"/>';
-    g += '<path d="M24 0 V' + h + '" stroke="#000" stroke-opacity=".35" stroke-width="1.2"/>';
-    g += '<rect x="9" y="9" width="' + (w - 18) + '" height="' + (h - 18) + '" rx="5" fill="none" stroke="' + shade(c, 0.28) + '" stroke-width="1" stroke-dasharray="4 3" opacity=".8"/>';
+
+    var stitch = shade(c, 0.3);
+    var lx = w / 2 - 33, ly = 58, ledScale = 1.1, ty = h * 0.72;
+
+    if (model === 'envelope') {
+      // клапан-конверт, металлическая застёжка сверху, стеклянная панель со знаком
+      var fy = h * 0.40, tip = h * 0.58;
+      var flap = 'M0 ' + r + ' Q0 0 ' + r + ' 0 H' + (w - r) + ' Q' + w + ' 0 ' + w + ' ' + r + ' V' + fy + ' L' + (w / 2 + 22) + ' ' + (tip - 6) + ' Q' + (w / 2) + ' ' + (tip + 6) + ' ' + (w / 2 - 22) + ' ' + (tip - 6) + ' L0 ' + fy + ' Z';
+      g += '<path d="' + flap + '" fill="#000" opacity=".28" transform="translate(0 5)"/>';
+      g += '<path d="' + flap + '" fill="' + shade(c, -0.05) + '"/>';
+      g += '<path d="' + flap + '" fill="' + c + '" filter="url(#' + ids.grain + ')" opacity=".9"/>';
+      g += '<path d="M9 ' + (fy - 7) + ' L' + (w / 2 - 20) + ' ' + (tip - 13) + ' Q' + (w / 2) + ' ' + (tip - 3) + ' ' + (w / 2 + 20) + ' ' + (tip - 13) + ' L' + (w - 9) + ' ' + (fy - 7) + '" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="4 3" opacity=".8"/>';
+      g += '<rect x="' + (w / 2 - 26) + '" y="-7" width="52" height="22" rx="3" fill="url(#' + ids.metal + ')"/>';
+      g += '<rect x="' + (w / 2 - 18) + '" y="2" width="36" height="5" rx="2" fill="#7E7462" opacity=".55"/>';
+      var px = w / 2 - 40, py = tip - 96;
+      g += '<rect x="' + px + '" y="' + py + '" width="80" height="60" rx="6" fill="#0C0C0C" stroke="url(#' + ids.metal + ')" stroke-width="2.5"/>';
+      g += '<rect x="' + (px + 4) + '" y="' + (py + 4) + '" width="72" height="20" rx="3" fill="#fff" opacity=".06"/>';
+      lx = w / 2 - 26; ly = py + 9; ledScale = 0.82; ty = h * 0.82;
+    } else {
+      // корешок и строчка по краю
+      g += '<rect width="22" height="' + h + '" rx="' + r + '" fill="#000" opacity=".2"/>';
+      g += '<path d="M24 0 V' + h + '" stroke="#000" stroke-opacity=".32" stroke-width="1.2"/>';
+      g += '<rect x="10" y="10" width="' + (w - 20) + '" height="' + (h - 20) + '" rx="' + Math.max(4, r - 5) + '" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="4 3" opacity=".75"/>';
+    }
+
+    if (model === 'organizer') {
+      // молния по трём сторонам и бегунок
+      var zi = 5;
+      var zp = 'M' + (w / 2) + ' ' + zi + ' H' + (w - r) + ' Q' + (w - zi) + ' ' + zi + ' ' + (w - zi) + ' ' + r + ' V' + (h - r) + ' Q' + (w - zi) + ' ' + (h - zi) + ' ' + (w - r) + ' ' + (h - zi) + ' H' + (w / 2);
+      g += '<path d="' + zp + '" fill="none" stroke="' + shade(c, -0.6) + '" stroke-width="10" stroke-linecap="round"/>';
+      g += '<path d="' + zp + '" fill="none" stroke="#D8CFBF" stroke-width="4" stroke-dasharray="2 2"/>';
+      g += '<g transform="translate(' + (w - 34) + ' ' + (zi - 1) + ') scale(1.35)"><rect x="-9" y="-5" width="18" height="11" rx="2.5" fill="url(#' + ids.metal + ')"/><rect x="-5" y="5" width="10" height="24" rx="5" fill="url(#' + ids.metal + ')"/><rect x="-2.5" y="10" width="5" height="13" rx="2.5" fill="#6F6655"/></g>';
+    }
+
+    if (model === 'classic' || model === 'lamp') {
+      // хлястик на кнопке, как у классических ежедневников
+      var sy = h * 0.5 - 30;
+      g += '<rect x="' + (w - 50) + '" y="' + (sy + 3) + '" width="68" height="60" rx="13" fill="#000" opacity=".25"/>';
+      g += '<rect x="' + (w - 52) + '" y="' + sy + '" width="70" height="60" rx="13" fill="' + shade(c, -0.12) + '"/>';
+      g += '<rect x="' + (w - 52) + '" y="' + sy + '" width="70" height="60" rx="13" fill="' + c + '" filter="url(#' + ids.grain + ')" opacity=".85"/>';
+      g += '<rect x="' + (w - 46) + '" y="' + (sy + 6) + '" width="58" height="48" rx="9" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="3.5 3" opacity=".75"/>';
+      g += '<circle cx="' + (w - 24) + '" cy="' + (sy + 30) + '" r="10" fill="url(#' + ids.metal + ')"/>';
+      g += '<circle cx="' + (w - 24) + '" cy="' + (sy + 30) + '" r="5.5" fill="none" stroke="#7E7462" stroke-width="1" opacity=".7"/>';
+      lx = w / 2 - 45;
+    }
+
     // LED-знак
-    var lx = w / 2 - 33, ly = 58;
-    g += '<g class="u-led" data-glow="url(#' + ids.glow + ')" transform="translate(' + lx + ' ' + ly + ') scale(1.1)"' + (o.led ? ' filter="url(#' + ids.glow + ')"' : '') + '>' +
-      starMark(o.led ? '#F6E3B0' : BRASS, { line: 0.8, lineOpacity: o.led ? 0.8 : 0.5 }) + '</g>';
+    g += '<g class="u-led" data-glow="url(#' + ids.glow + ')" transform="translate(' + lx + ' ' + ly + ') scale(' + ledScale + ')"' + (o.led || model === 'envelope' ? ' filter="url(#' + ids.glow + ')"' : '') + '>' +
+      starMark(o.led || model === 'envelope' ? '#F6E3B0' : BRASS, { line: 0.8, lineOpacity: o.led ? 0.8 : 0.5 }) + '</g>';
     // гравировка
     if (o.text) {
       var fs = o.font && /Script/.test(o.font) ? 30 : 24;
-      var ty = h * 0.72;
-      var common = ' x="' + (w / 2 + 4) + '" text-anchor="middle" font-family="' + esc(o.font || 'Lora, Georgia, serif') + '" font-size="' + fs + '" letter-spacing="' + (/Script/.test(o.font || '') ? 0 : 1.5) + '"';
+      var tx = (model === 'classic' || model === 'lamp') ? w / 2 - 12 : w / 2 + 4;
+      var common = ' x="' + tx + '" text-anchor="middle" font-family="' + esc(o.font || 'Lora, Georgia, serif') + '" font-size="' + fs + '" letter-spacing="' + (/Script/.test(o.font || '') ? 0 : 1.5) + '"';
       g += '<text class="u-engr"' + common + ' y="' + (ty + 1) + '" fill="' + BRASS_DARK + '" opacity=".9">' + esc(o.text) + '</text>';
       g += '<text class="u-engr"' + common + ' y="' + ty + '" fill="' + BRASS + '">' + esc(o.text) + '</text>';
       g += '<text class="u-engr"' + common + ' y="' + (ty - 0.6) + '" fill="' + BRASS_LIGHT + '" opacity=".35">' + esc(o.text) + '</text>';
@@ -114,12 +179,13 @@
       (title ? '<title>' + esc(title) + '</title>' : '') + defs(ids) + body + '</svg>';
   }
 
-  function ids() { return { shadow: id('s'), grain: id('g'), glow: id('l'), light: id('d'), sheen: id('h'), clip: id('c') }; }
+  function ids() { return { shadow: id('s'), grain: id('g'), glow: id('l'), light: id('d'), sheen: id('h'), clip: id('c'), metal: id('m'), lamp: id('p') }; }
 
   // 1. Закрытый ежедневник спереди, с гравировкой
+  // o.model: classic | envelope | organizer | lamp (у лампы сверху место под выдвинутую лампу)
   function hero(o) {
-    var i = ids();
-    return wrap(420, 540, '<g filter="url(#' + i.shadow + ')">' + coverGroup(o, i, 56, 40) + '</g>', i, o.title);
+    var i = ids(), top = o.model === 'lamp' ? 70 : 0;
+    return wrap(420, 540 + top, '<g filter="url(#' + i.shadow + ')">' + coverGroup(o, i, 50, 40 + top) + '</g>', i, o.title);
   }
 
   // 2. Открытый: слева изнанка обложки с модулем и светящимся знаком, справа страница
@@ -185,6 +251,6 @@
     return wrap(40 + list.length * 150 + 80, 420, b, i, o.title);
   }
 
-  var api = { starMark: starMark, hero: hero, openLed: openLed, charging: charging, engraving: engraving, colors: colors, BRASS: BRASS };
+  var api = { models: MODEL_IDS, starMark: starMark, hero: hero, openLed: openLed, charging: charging, engraving: engraving, colors: colors, BRASS: BRASS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.UrkerArt = api;
 })(this);

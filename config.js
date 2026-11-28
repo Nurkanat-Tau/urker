@@ -12,17 +12,17 @@ window.URKER_CONFIG = {
   // Сейчас: фото с фабрики (первый экран, зарядка, галерея). Знак Ürker (LED), гравировка, цвета
   // и конструктор — рисунки: только они показывают 7 звёзд, гравировку и перекрашиваются.
   // Свои фото: положите файлы в images/ с этими именами (или добавьте openLed/engraving/colors).
-  useRealPhotos: true,
+  useRealPhotos: false,
   photos: {
-    hero: 'images/hero.webp',
-    charging: 'images/charging.webp',
+    // hero: 'images/hero.webp',
+    // charging: 'images/charging.webp',
   },
-  // Модели на выбор: id совпадает с models.items в content.js; фото — 4:3. Первая — по умолчанию в конструкторе.
+  // Модели на выбор: id совпадает с models.items в content.js и рисунками в art.js. Первая — по умолчанию в конструкторе.
   // Голоса «нравится» (модель и цвета) уходят в Таблицу, лист «Голоса» — нужен appsScriptUrl.
   models: [
-    { id: 'classic', photo: 'images/model-classic.webp' },
-    { id: 'envelope', photo: 'images/model-envelope.webp' },
-    { id: 'organizer', photo: 'images/model-organizer.webp' },
-    { id: 'lamp', photo: 'images/model-lamp.webp' },
+    { id: 'classic' },
+    { id: 'envelope' },
+    { id: 'organizer' },
+    { id: 'lamp' },
   ],
 };

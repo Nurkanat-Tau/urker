@@ -300,7 +300,7 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
 
 /* Пока характеристик нет — блок показывает только цвета, по центру */
 .specs-grid > div:has(> .spec[data-gap]) { display: none; }
-.specs-grid:has(> div > .spec[data-gap]) { grid-template-columns: 1fr; max-width: 760px; }
+.specs-grid:has(> div > .spec[data-gap]) { grid-template-columns: 1fr; }
 
 /* =====================================================================
    Движение (motion.js). Класс .m ставит motion.js — без JS всё видно сразу.
@@ -506,3 +506,37 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .vote-swatch span { width: 28px; height: 28px; }
 }
 @media (min-width: 1024px) { .hero-media .art.is-photo { max-width: 600px; } }
+
+/* ---------- Студийные плитки (как фото на светлом фоне): модели и цвета ---------- */
+.studio { display: grid; place-items: center; background: radial-gradient(ellipse at 50% 36%, #FCFAF5 0%, #F1EBE0 55%, #E6DDCD 100%); }
+.studio svg { width: 100%; height: auto; max-height: 100%; }
+.model-art { aspect-ratio: 4 / 5; padding: 8% 12% 6%; overflow: hidden; }
+.model-art.swap svg { animation: swap .55s var(--ease-out, ease); }
+.model-head { align-items: baseline; }
+.model-color-name { font-size: 14px; color: var(--brass-light); white-space: nowrap; }
+.model-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.model-card.is-liked { border-color: rgba(184,151,90,.55); }
+.vote-swatch[aria-pressed="true"] { border: 2px solid var(--text); }
+.vote-swatch svg { opacity: 0; }
+.vote-swatch.is-liked svg { opacity: 1; }
+.vote-swatch.is-liked { box-shadow: 0 0 0 2px var(--brass); }
+.vote-swatch[aria-pressed="true"] svg, .vote-swatch.is-liked svg { animation: none; }
+.vote-swatch.is-liked svg { animation: tickPop .4s var(--ease-out, ease); }
+
+.colors-block { max-width: 1100px; margin: 0 auto; }
+.color-grid-title { font-family: var(--serif); font-size: 30px; text-align: center; margin-bottom: 22px; }
+.color-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+.color-tile { appearance: none; border: 0; padding: 0; background: none; color: inherit; cursor: pointer; text-align: center; font: inherit; }
+.color-tile:last-child:nth-child(odd) { grid-column: 1 / -1; max-width: calc(50% - 5px); justify-self: center; width: 100%; }
+.color-art { aspect-ratio: 4 / 5; padding: 10% 14% 8%; transition: transform .5s var(--ease-out, ease); }
+.color-tile-name { display: block; margin-top: 10px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-soft); transition: color .2s; }
+@media (hover: hover) { .color-tile:hover .color-art { transform: translateY(-4px); } .color-tile:hover .color-tile-name { color: var(--text); } }
+.color-tile:focus-visible { outline: 2px solid var(--brass); outline-offset: 4px; }
+@media (min-width: 700px) {
+  .color-grid { grid-template-columns: repeat(5, 1fr); gap: 14px; }
+  .color-tile:last-child:nth-child(odd) { grid-column: auto; max-width: none; }
+  .color-grid-title { font-size: 40px; margin-bottom: 32px; }
+}
+.buybar-order { gap: 10px; font-size: 15px; letter-spacing: 0; }
+.buybar-order > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.buybar-price { white-space: nowrap; }

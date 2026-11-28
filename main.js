@@ -707,7 +707,7 @@
       var c = colorById(state.color);
       lastOrder = {
         id: '', model: state.model, color: state.color, engraving: state.engraving.trim(), font: state.font, qty: state.qty,
-        sum: CFG.price * state.qty, name: nameInput.value.trim().slice(0, 80), city: citySelect.value, cityIndex: citySelect.selectedIndex,
+        sum: CFG.price * state.qty, name: nameInput.value.trim().slice(0, 80), city: citySelect.value, cityIndex: citySelect.selectedIndex, phone: phoneInput.value,
       };
       if (honeypot.value) { showOk(); return; } // бот — ничего не отправляем
 
@@ -754,6 +754,11 @@
     var again = $('result-new');
     if (again) again.addEventListener('click', function () {
       try { sessionStorage.removeItem(DONE_KEY); } catch (e) {}
+      // контакты — как в прошлом заказе (после возврата из WhatsApp поля пустые)
+      var prev = lastOrder || {};
+      if (!nameInput.value && prev.name) nameInput.value = prev.name;
+      if (!phoneInput.value && prev.phone) phoneInput.value = prev.phone;
+      if (citySelect.selectedIndex < 1 && prev.cityIndex > 0) citySelect.selectedIndex = prev.cityIndex;
       lastOrder = null; okBox.hidden = true; failBox.hidden = true; form.hidden = false;
       $('order').scrollIntoView({ behavior: 'smooth' });
       engravingInput.focus({ preventScroll: true });

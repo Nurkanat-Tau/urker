@@ -381,6 +381,20 @@
     box.classList.add('is-playable');
     box.addEventListener('click', play);
     play();
+
+    // После «гравировки» обложка медленно меняет цвета — сразу видно все пять
+    var ci = 0, visible = true, cycle = 0;
+    function nextColor() {
+      if (!visible || document.hidden) return;
+      ci = (ci + 1) % C.colors.length;
+      ART.tint(svg, C.colors[ci].hex);
+    }
+    // отдельный таймер: повтор анимации по нажатию его не отменяет
+    setTimeout(function () {
+      svg.classList.add('u-tint');
+      if (!cycle) cycle = setInterval(nextColor, 3800);
+    }, 350 + ORDER.length * 170 + 350 + Array.from(word).length * 120 + 1800);
+    if ('IntersectionObserver' in window) new IntersectionObserver(function (en) { visible = en[0].isIntersecting; }).observe(box);
   })();
 
   /* ---------- Конструктор ---------- */

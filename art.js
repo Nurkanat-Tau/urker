@@ -50,6 +50,14 @@
     return 'rgb(' + m(r) + ',' + m(g) + ',' + m(b) + ')';
   }
 
+  function lum(hex) {
+    var n = parseInt(hex.slice(1), 16);
+    return (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  }
+  function engrColors(hex) {
+    return lum(hex) > 0.3 ? ['#2E1F0C', '#4A3418', '#C9A46A'] : [BRASS_DARK, BRASS, BRASS_LIGHT];
+  }
+
   var uid = 0;
   function id(p) { uid += 1; return p + uid; }
 
@@ -105,10 +113,10 @@
     if (model !== 'organizer') g += '<rect x="6" y="4" width="' + w + '" height="' + h + '" rx="' + r + '" fill="#ECE5D7"/>';
     g += '<path d="M' + (w + 1.5) + ' ' + (r + 6) + ' V' + (h - r) + ' M' + (w + 3.5) + ' ' + (r + 6) + ' V' + (h - r) + '" stroke="#CFC5B3" stroke-width=".7"/>';
     // обложка: цвет, фактура кожи, свет, тонкий тёмный кант
-    g += shape(' fill="' + c + '"');
-    g += shape(' fill="' + c + '" filter="url(#' + ids.grain + ')"');
+    g += shape(' class="u-c" fill="' + c + '"');
+    g += shape(' class="u-c" fill="' + c + '" filter="url(#' + ids.grain + ')"');
     g += shape(' fill="url(#' + ids.light + ')"');
-    g += shape(' fill="none" stroke="' + shade(c, -0.45) + '" stroke-width="2" opacity=".55"');
+    g += shape(' class="u-ce" fill="none" stroke="' + shade(c, -0.45) + '" stroke-width="2" opacity=".55"');
     g += '<path d="M' + (r + 2) + ' 1.2 H' + (w - r - 2) + '" stroke="#fff" stroke-opacity=".16" stroke-width="1.2" stroke-linecap="round"/>';
     // блик: полоса света за краем обложки, на сайте проезжает по ней (motion.js / styles.css)
     g += '<clipPath id="' + ids.clip + '">' + shape() + '</clipPath>';
@@ -135,7 +143,7 @@
       // корешок и строчка по краю
       g += '<rect width="22" height="' + h + '" rx="' + r + '" fill="#000" opacity=".2"/>';
       g += '<path d="M24 0 V' + h + '" stroke="#000" stroke-opacity=".32" stroke-width="1.2"/>';
-      g += '<rect x="10" y="10" width="' + (w - 20) + '" height="' + (h - 20) + '" rx="' + Math.max(4, r - 5) + '" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="4 3" opacity=".75"/>';
+      g += '<rect class="u-cst" x="10" y="10" width="' + (w - 20) + '" height="' + (h - 20) + '" rx="' + Math.max(4, r - 5) + '" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="4 3" opacity=".75"/>';
     }
 
     if (model === 'organizer') {
@@ -151,9 +159,9 @@
       // хлястик на кнопке, как у классических ежедневников
       var sy = h * 0.5 - 30;
       g += '<rect x="' + (w - 50) + '" y="' + (sy + 3) + '" width="68" height="60" rx="13" fill="#000" opacity=".25"/>';
-      g += '<rect x="' + (w - 52) + '" y="' + sy + '" width="70" height="60" rx="13" fill="' + shade(c, -0.12) + '"/>';
-      g += '<rect x="' + (w - 52) + '" y="' + sy + '" width="70" height="60" rx="13" fill="' + c + '" filter="url(#' + ids.grain + ')" opacity=".85"/>';
-      g += '<rect x="' + (w - 46) + '" y="' + (sy + 6) + '" width="58" height="48" rx="9" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="3.5 3" opacity=".75"/>';
+      g += '<rect class="u-cd" x="' + (w - 52) + '" y="' + sy + '" width="70" height="60" rx="13" fill="' + shade(c, -0.12) + '"/>';
+      g += '<rect class="u-c" x="' + (w - 52) + '" y="' + sy + '" width="70" height="60" rx="13" fill="' + c + '" filter="url(#' + ids.grain + ')" opacity=".85"/>';
+      g += '<rect class="u-cst" x="' + (w - 46) + '" y="' + (sy + 6) + '" width="58" height="48" rx="9" fill="none" stroke="' + stitch + '" stroke-width="1" stroke-dasharray="3.5 3" opacity=".75"/>';
       g += '<circle cx="' + (w - 24) + '" cy="' + (sy + 30) + '" r="10" fill="url(#' + ids.metal + ')"/>';
       g += '<circle cx="' + (w - 24) + '" cy="' + (sy + 30) + '" r="5.5" fill="none" stroke="#7E7462" stroke-width="1" opacity=".7"/>';
       lx = w / 2 - 45;
@@ -167,9 +175,10 @@
       var fs = o.font && /Script/.test(o.font) ? 30 : 24;
       var tx = (model === 'classic' || model === 'lamp') ? w / 2 - 12 : w / 2 + 4;
       var common = ' x="' + tx + '" text-anchor="middle" font-family="' + esc(o.font || 'Lora, Georgia, serif') + '" font-size="' + fs + '" letter-spacing="' + (/Script/.test(o.font || '') ? 0 : 1.5) + '"';
-      g += '<text class="u-engr"' + common + ' y="' + (ty + 1) + '" fill="' + BRASS_DARK + '" opacity=".9">' + esc(o.text) + '</text>';
-      g += '<text class="u-engr"' + common + ' y="' + ty + '" fill="' + BRASS + '">' + esc(o.text) + '</text>';
-      g += '<text class="u-engr"' + common + ' y="' + (ty - 0.6) + '" fill="' + BRASS_LIGHT + '" opacity=".35">' + esc(o.text) + '</text>';
+      var ec = engrColors(c);
+      g += '<text class="u-engr u-e0"' + common + ' y="' + (ty + 1) + '" fill="' + ec[0] + '" opacity=".9">' + esc(o.text) + '</text>';
+      g += '<text class="u-engr u-e1"' + common + ' y="' + ty + '" fill="' + ec[1] + '">' + esc(o.text) + '</text>';
+      g += '<text class="u-engr u-e2"' + common + ' y="' + (ty - 0.6) + '" fill="' + ec[2] + '" opacity=".35">' + esc(o.text) + '</text>';
     }
     return g + '</g>';
   }
@@ -253,6 +262,17 @@
     return wrap(40 + list.length * 150 + 80, 420, b, i, o.title);
   }
 
-  var api = { models: MODEL_IDS, starMark: starMark, hero: hero, openLed: openLed, charging: charging, engraving: engraving, colors: colors, BRASS: BRASS };
+  function tint(svg, hex) {
+    if (!svg || !svg.querySelectorAll) return;
+    var set = function (sel, prop, val) { Array.prototype.forEach.call(svg.querySelectorAll(sel), function (n) { n.style[prop] = val; }); };
+    set('.u-c', 'fill', hex);
+    set('.u-cd', 'fill', shade(hex, -0.12));
+    set('.u-ce', 'stroke', shade(hex, -0.45));
+    set('.u-cst', 'stroke', shade(hex, 0.3));
+    var ec = engrColors(hex);
+    set('.u-e0', 'fill', ec[0]); set('.u-e1', 'fill', ec[1]); set('.u-e2', 'fill', ec[2]);
+  }
+
+  var api = { tint: tint, models: MODEL_IDS, starMark: starMark, hero: hero, openLed: openLed, charging: charging, engraving: engraving, colors: colors, BRASS: BRASS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.UrkerArt = api;
 })(this);

@@ -39,6 +39,8 @@
   var MAX_LEN = CFG.maxEngraving || 20;
   // Только кириллица и латиница (их умеют шрифты гравировки); знаки — те же, что проверяет Apps Script
   var ENGRAVING_OK = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{M}\p{N} .,\-&'’!?«»"]*$/u;
+  // «Уменьшить движение» — прокрутка без анимации
+  function smoothOrAuto() { return window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'; }
 
   document.documentElement.classList.add('js');
 
@@ -274,7 +276,7 @@
       tile.addEventListener('click', function () {
         var input = document.querySelector('input[name="color"][value="' + c.id + '"]');
         if (input) { input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); }
-        var order = $('order'); if (order) order.scrollIntoView({ behavior: 'smooth' });
+        var order = $('order'); if (order) order.scrollIntoView({ behavior: smoothOrAuto() });
       });
       box.appendChild(tile);
     });
@@ -551,7 +553,25 @@
     var ph = document.createElement('option'); ph.value = ''; ph.textContent = t.builder.cityPlaceholder; citySelect.appendChild(ph);
     t.cities.forEach(function (label, i) { var o = document.createElement('option'); o.value = C.ru.cities[i]; o.textContent = label; citySelect.appendChild(o); });
     if (selected > 0) citySelect.selectedIndex = selected;
+    restoreContacts();
     updatePreview();
+  }
+
+  // Контакты в этой вкладке: сменили язык (другая страница) — имя, номер и город остаются
+  var CONTACTS_KEY = 'urker-contacts', contactsRestored = false;
+  function restoreContacts() {
+    if (contactsRestored || !nameInput) return;
+    contactsRestored = true;
+    try {
+      var ct = JSON.parse(sessionStorage.getItem(CONTACTS_KEY) || 'null');
+      if (!ct) return;
+      if (!nameInput.value && ct.name) nameInput.value = ct.name;
+      if (!phoneInput.value && ct.phone) phoneInput.value = ct.phone;
+      if (citySelect.selectedIndex < 1 && ct.city) citySelect.value = ct.city; // значение — русское название, одинаковое на обеих страницах
+    } catch (e) { /* ничего */ }
+  }
+  function saveContacts() {
+    try { sessionStorage.setItem(CONTACTS_KEY, JSON.stringify({ name: nameInput.value, phone: phoneInput.value, city: citySelect.value })); } catch (e) { /* ничего */ }
   }
 
   var thumbColor = '';
@@ -699,8 +719,9 @@
     });
     phoneInput.addEventListener('focus', function () { if (!phoneInput.value) phoneInput.value = '+7 '; });
     phoneInput.addEventListener('blur', function () { if (phoneInput.value.trim() === '+7') phoneInput.value = ''; });
-    nameInput.addEventListener('input', function () { if (errors.name) validate(['name']); });
-    citySelect.addEventListener('change', function () { if (errors.city) validate(['city']); });
+    nameInput.addEventListener('input', function () { saveContacts(); if (errors.name) validate(['name']); });
+    citySelect.addEventListener('change', function () { saveContacts(); if (errors.city) validate(['city']); });
+    phoneInput.addEventListener('input', saveContacts); // после форматирования номера (тот обработчик добавлен раньше)
     consentInput.addEventListener('change', function () { if (errors.consent) validate(['consent']); });
 
     form.addEventListener('submit', function (e) {
@@ -712,7 +733,7 @@
         var bad = errors.engraving ? engravingInput : errors.name ? nameInput : errors.phone ? phoneInput : errors.city ? citySelect : consentInput;
         // по центру экрана — чтобы поле не пряталось под закреплённым макетом
         bad.focus({ preventScroll: true });
-        bad.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        bad.scrollIntoView({ block: 'center', behavior: smoothOrAuto() });
         return;
       }
       summary.hidden = true;
@@ -773,7 +794,7 @@
       if (!phoneInput.value && prev.phone) phoneInput.value = prev.phone;
       if (citySelect.selectedIndex < 1 && prev.cityIndex > 0) citySelect.selectedIndex = prev.cityIndex;
       lastOrder = null; okBox.hidden = true; failBox.hidden = true; form.hidden = false;
-      $('order').scrollIntoView({ behavior: 'smooth' });
+      $('order').scrollIntoView({ behavior: smoothOrAuto() });
       engravingInput.focus({ preventScroll: true });
     });
   }

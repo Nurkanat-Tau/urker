@@ -663,3 +663,6 @@ mark.draft { background: #FFE34D; color: #121212; padding: 0 2px; }
   .preview-col.is-mini .preview-caption { justify-content: center; margin-top: 8px; }
   .preview-col.is-mini .zoom-btn { display: inline-flex; }
 }
+
+/* «Уменьшить движение»: окно «крупно» без анимации */
+@media (prefers-reduced-motion: reduce) { .zoom[open] { animation: none; } }

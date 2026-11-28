@@ -175,7 +175,7 @@
   }
 
   function wrap(w, h, body, ids, title) {
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" role="img">' +
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '"' + (title ? ' role="img"' : ' aria-hidden="true" focusable="false"') + '>' +
       (title ? '<title>' + esc(title) + '</title>' : '') + defs(ids) + body + '</svg>';
   }
 
@@ -185,6 +185,8 @@
   // o.model: classic | envelope | organizer | lamp (у лампы сверху место под выдвинутую лампу)
   function hero(o) {
     var i = ids(), top = o.model === 'lamp' ? 70 : 0;
+    // o.lite — для мини-значков: без тени и фактуры (их не видно, а телефону лишняя работа)
+    if (o.lite) { return wrap(420, 540 + top, coverGroup(o, i, 50, 40 + top), i, o.title).split(' filter="url(#' + i.grain + ')"').join(''); }
     return wrap(420, 540 + top, '<g filter="url(#' + i.shadow + ')">' + coverGroup(o, i, 50, 40 + top) + '</g>', i, o.title);
   }
 

@@ -444,7 +444,7 @@
     // мини-рисунки моделей в выборе — перекрашиваем только при смене цвета
     if (thumbColor !== c.hex || document.querySelector('.model-thumb:empty')) {
       thumbColor = c.hex;
-      document.querySelectorAll('.model-thumb').forEach(function (n) { n.innerHTML = ART.hero({ model: n.getAttribute('data-model'), color: c.hex }); });
+      document.querySelectorAll('.model-thumb').forEach(function (n) { n.innerHTML = ART.hero({ model: n.getAttribute('data-model'), color: c.hex, lite: true }); });
     }
     $('preview-color').textContent = (MODELS.length ? modelName(state.model) + ' · ' : '') + c[lang];
     $('preview-font').textContent = f[lang];

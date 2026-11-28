@@ -37,7 +37,8 @@
   var state = { model: MODELS.length ? MODELS[0].id : '', color: C.colors[0].id, engraving: '', font: C.engravingFonts[0].id, qty: 1 };
   var MAX_QTY = CFG.maxQty || 9;
   var MAX_LEN = CFG.maxEngraving || 20;
-  var ENGRAVING_OK = /^[\p{L}\p{N} .,\-&'’]*$/u;
+  // Только кириллица и латиница (их умеют шрифты гравировки); знаки — те же, что проверяет Apps Script
+  var ENGRAVING_OK = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{M}\p{N} .,\-&'’]*$/u;
 
   document.documentElement.classList.add('js');
 
@@ -560,14 +561,14 @@
       document.querySelectorAll('.model-thumb').forEach(function (n) { n.innerHTML = ART.hero({ model: n.getAttribute('data-model'), color: c.hex, lite: true }); });
     }
     $('preview-color').textContent = (MODELS.length ? modelName(state.model) + ' · ' : '') + c[lang];
-    var n = Array.from(state.engraving).length;
-    $('preview-font').textContent = n ? f[lang] : '';
+    var n = Array.from(state.engraving).length, has = state.engraving.trim().length > 0; // одни пробелы — без гравировки
+    $('preview-font').textContent = has ? f[lang] : '';
     var counter = $('engraving-counter');
     counter.textContent = t.builder.counter.replace('{n}', n).replace('{max}', MAX_LEN);
     counter.classList.toggle('is-full', n >= MAX_LEN);
     markEngrExamples();
     // Шрифт нужен, только когда есть гравировка
-    var ff = $('font-field'); if (ff) ff.classList.toggle('is-collapsed', n === 0);
+    var ff = $('font-field'); if (ff) ff.classList.toggle('is-collapsed', !has);
     $('qty-value').textContent = state.qty;
     $('qty-minus').disabled = state.qty <= 1;
     $('qty-plus').disabled = state.qty >= MAX_QTY;
@@ -669,6 +670,11 @@
       state.engraving = engravingInput.value;
       validate(['engraving']);
       updatePreview();
+    });
+    // Ушли из поля — лишние пробелы убираем
+    engravingInput.addEventListener('blur', function () {
+      var v = engravingInput.value.replace(/\s+/g, ' ').trim();
+      if (v !== engravingInput.value) { engravingInput.value = v; engravingInput.dispatchEvent(new Event('input', { bubbles: true })); }
     });
     $('qty-minus').addEventListener('click', function () { if (state.qty > 1) { state.qty -= 1; updatePreview(); } });
     $('qty-plus').addEventListener('click', function () { if (state.qty < MAX_QTY) { state.qty += 1; updatePreview(); } });

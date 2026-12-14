@@ -82,6 +82,19 @@ const Owner = {
     if (unchecked.length) out.push({ n: unchecked.length, text: t('att_intakes', { n: unchecked.length }), act: 'goto-log', v: 'intakes' });
     const unconf = s.cash.filter(c => c.kind === 'handover' && !c.confirmed && this.inSpot(c));
     if (unconf.length) out.push({ n: unconf.length, text: t('att_cash', { n: unconf.length, sum: money(unconf.reduce((a, c) => a + c.amount, 0)) }), act: 'goto-log', v: 'cash' });
+    const exp = s.cash.filter(c => c.kind === 'expense' && c.status === 'pending' && this.inSpot(c));
+    if (exp.length) out.push({ n: exp.length, text: t('att_expenses', { n: exp.length, sum: money(exp.reduce((a, c) => a + c.amount, 0)) }), act: 'goto-log', v: 'cash' });
+    Object.keys(s.balances || {}).forEach(sp => {
+      const lc = s.balances[sp].lastCount;
+      if (!lc || lc.diff >= 0 || !this.inSpot({ spot: sp }) || Date.now() - lc.ts > 7 * DAY) return;
+      out.push({ n: 1, text: t('att_short', { spot: this.spotName(sp), sum: money(-lc.diff), when: whenLabel(lc.ts), who: lc.user }), act: 'goto-log', v: 'cash' });
+    });
+    // отмены и возвраты продавцов за 2 дня — так из кассы чаще всего «уходят» деньги
+    const since = Date.now() - 2 * DAY;
+    const undo = s.sales.filter(x => x.ts >= since && this.inSpot(x) && x.userId !== App.me.id && (x.qty < 0 || (/^Отмен/.test(x.status) && x.status.indexOf(App.me.name) < 0)));
+    if (undo.length) out.push({ n: 0, text: t('att_undo', { n: undo.length, sum: money(undo.reduce((a, x) => a + Math.abs(x.price || 0), 0)) }), act: 'goto-undo' });
+    if (s.security && s.security.locked) out.push({ n: 1, text: t('att_locked'), act: 'goto-more' });
+    else if (s.security && s.security.failsToday >= 5) out.push({ n: 0, text: t('att_fails', { n: s.security.failsToday }), act: 'goto-more' });
     let neg = 0;
     Object.keys(s.stock).forEach(sp => { if (App.ui.spot && sp !== App.ui.spot) return; Object.values(s.stock[sp]).forEach(sz => { if (Object.values(sz).some(q => q < 0)) neg++; }); });
     if (neg) out.push({ n: neg, text: t('att_negative', { n: neg }), act: 'goto-stock', v: 'all' });
@@ -159,16 +172,21 @@ const Owner = {
     s.cash.forEach(c => {
       const d = dayOf(c.ts);
       if (c.spot !== sp.id || d < r.from || d > r.to) return;
-      if (c.kind === 'expense') exp += c.amount;
+      if (c.kind === 'expense' && c.status !== 'rejected') exp += c.amount;
       else if (c.kind === 'handover') { handed += c.amount; if (c.confirmed) conf += c.amount; }
     });
-    const b = (s.balances || {})[sp.id] || { balance: 0, unconfirmed: 0 };
+    const b = (s.balances || {})[sp.id] || { balance: 0, unconfirmed: 0, pendingExp: 0 };
+    const lc = b.lastCount;
     return '<div class="card"><h3 style="margin-top:0">' + h(sp.name) + '</h3>' +
+      '<div class="kv total" style="border-top:0;margin-top:0;padding-top:0"><span>' + h(t('m_now')) + '<br><span class="muted small" style="font-weight:400">' + h(t('m_balance_hint')) + '</span></span><b class="num' + (b.balance < 0 ? ' bad' : '') + '" style="font-size:22px">' + money(b.balance) + '</b></div>' +
+      (b.unconfirmed ? '<div class="kv small"><span class="muted">' + h(t('m_unconfirmed')) + '</span><b class="num">' + money(b.unconfirmed) + '</b></div>' : '') +
+      (b.pendingExp ? '<div class="kv small"><span class="muted">' + h(t('m_pending_exp')) + '</span><b class="num">' + money(b.pendingExp) + '</b></div>' : '') +
+      (lc ? '<div class="kv small"><span class="muted">' + h(t('m_last_count', { when: whenLabel(lc.ts) })) + '</span><b class="num ' + (lc.diff < 0 ? 'bad' : lc.diff > 0 ? 'warn' : 'ok') + '">' + (lc.diff ? signedMoney(lc.diff) : h(t('count_match'))) + '</b></div>' : '') +
+      '<div class="field-label" style="margin-top:14px">' + h(t('m_period')) + '</div>' +
       '<div class="kv"><span>' + h(t('m_kaspi')) + '<br><span class="muted small">' + h(t('m_kaspi_hint')) + '</span></span><b class="num">' + money(kaspi) + '</b></div>' +
       '<div class="kv"><span>' + h(t('m_cash')) + '</span><b class="num">' + money(cash) + '</b></div>' +
       '<div class="kv"><span>' + h(t('m_expenses')) + '</span><b class="num">' + money(-exp) + '</b></div>' +
-      '<div class="kv"><span>' + h(t('m_handed')) + (handed !== conf ? '<br><span class="muted small">' + h(t('m_confirmed', { sum: money(conf) })) + '</span>' : '') + '</span><b class="num">' + money(handed) + '</b></div>' +
-      '<div class="kv total"><span>' + h(t('m_balance')) + '<br><span class="muted small" style="font-weight:400">' + h(t('m_balance_hint')) + '</span></span><b class="num' + (b.balance < 0 ? ' bad' : '') + '">' + money(b.balance) + '</b></div></div>';
+      '<div class="kv"><span>' + h(t('m_handed')) + (handed !== conf ? '<br><span class="muted small">' + h(t('m_confirmed', { sum: money(conf) })) + '</span>' : '') + '</span><b class="num">' + money(handed) + '</b></div></div>';
   },
 
   dayChart(r) {
@@ -363,7 +381,7 @@ const Owner = {
     const seg = App.ui.logSeg || 'sales';
     let html = this.controls(true);
     const unchecked = s.intakes.filter(p => !p.checked && this.inSpot(p)).length;
-    const unconf = s.cash.filter(c => c.kind === 'handover' && !c.confirmed && this.inSpot(c)).length;
+    const unconf = s.cash.filter(c => (c.kind === 'handover' || c.kind === 'expense') && c.status === 'pending' && this.inSpot(c)).length;
     html += '<div class="chips">' + [['sales', t('seg_sales'), 0], ['intakes', t('seg_intakes'), unchecked], ['cash', t('seg_cash'), unconf], ['demand', t('seg_demand'), 0], ['counts', t('seg_counts'), 0]].map(([id, l, n]) =>
       '<button class="chip" data-act="log-seg" data-v="' + id + '" aria-pressed="' + (seg === id) + '">' + h(l) + (n ? ' <span class="tag bad">' + n + '</span>' : '') + '</button>').join('') + '</div>';
     if (!this.loaded()) return html + '<div class="card empty-box">' + h(t('loading')) + '</div>';
@@ -371,11 +389,12 @@ const Owner = {
     const inR = x => { const d = dayOf(x.ts); return d >= r.from && d <= r.to && this.inSpot(x); };
     if (seg === 'sales') {
       const f = App.ui.salesF || 'all';
-      html += '<div class="chips">' + [['all', t('f_all')], ['below', t('f_below')], ['cancel', t('f_cancel')], ['return', t('f_return')]].map(([id, l]) => '<button class="chip" data-act="sales-f" data-v="' + id + '" aria-pressed="' + (f === id) + '">' + h(l) + '</button>').join('') + '</div>';
+      html += '<div class="chips">' + [['all', t('f_all')], ['below', t('f_below')], ['undo', t('f_undo')]].map(([id, l]) => '<button class="chip" data-act="sales-f" data-v="' + id + '" aria-pressed="' + (f === id) + '">' + h(l) + '</button>').join('') + '</div>';
       let list = s.sales.filter(inR);
       if (f === 'below') list = list.filter(x => { const m = this.model(x.model); return x.qty > 0 && m && m.minPrice && x.price < m.minPrice; });
       if (f === 'cancel') list = list.filter(x => /^Отмен/.test(x.status));
       if (f === 'return') list = list.filter(x => x.qty < 0 || /^Возврат/.test(x.status));
+      if (f === 'undo') list = list.filter(x => x.qty < 0 || /^Отмен/.test(x.status));
       list = list.slice().sort((a, b) => b.ts - a.ts);
       html += list.length ? '<div class="list">' + list.slice(0, 300).map(x => this.saleRow(x)).join('') + '</div>' + (list.length > 300 ? '<p class="muted small">' + h(t('first_n', { n: 300 })) + '</p>' : '') : '<div class="card empty-box">' + h(t('no_sales_period')) + '</div>';
     } else if (seg === 'intakes') {
@@ -385,11 +404,10 @@ const Owner = {
         '<div class="s">' + h(Object.keys(p.sizes).sort(sizeSort).map(z => z + '×' + p.sizes[z]).join('  ')) + '</div></div>' +
         '<div class="r"><b>' + h(pairs(p.pairs)) + '</b><br>' + (p.checked ? '<span class="tag ok">' + h(t('checked')) + '</span>' : '<span class="tag bad">' + h(t('to_check')) + '</span>') + '</div></button>').join('') + '</div>' : '<div class="card empty-box">' + h(t('no_intakes')) + '</div>';
     } else if (seg === 'cash') {
-      const list = s.cash.filter(c => this.inSpot(c)).sort((a, b) => ((a.kind === 'handover' && !a.confirmed) ? 0 : 1) - ((b.kind === 'handover' && !b.confirmed) ? 0 : 1) || b.ts - a.ts);
+      const waiting = c => (c.kind === 'handover' || c.kind === 'expense') && c.status === 'pending' ? 0 : 1;
+      const list = s.cash.filter(c => this.inSpot(c)).sort((a, b) => waiting(a) - waiting(b) || b.ts - a.ts);
       html += '<div class="row wrap-row" style="margin-bottom:10px"><button class="btn small" data-act="owner-cash" data-v="handover">' + h(t('record_handover')) + '</button><button class="btn small" data-act="owner-cash" data-v="adjust">' + h(t('cash_adjust')) + '</button></div>';
-      html += list.length ? '<div class="list">' + list.map(c => '<div class="item"><div class="grow"><div class="t">' + h(c.kind === 'expense' ? t('expense') + (c.note ? ': ' + c.note : '') : c.kind === 'handover' ? t('handed_by', { name: c.user }) : t('cash_adjust') + (c.note ? ': ' + c.note : '')) + '</div>' +
-        '<div class="s">' + h(whenLabel(c.ts)) + ', ' + h(this.spotName(c.spot)) + (c.how ? ', ' + h(t('how_' + c.how)) : '') + (c.kind === 'handover' && c.note ? ', ' + h(c.note) : '') + '</div></div>' +
-        '<div class="r"><b class="num">' + money(c.amount) + '</b><br>' + (c.kind === 'handover' ? (c.confirmed ? '<button class="btn link small" data-act="cash-confirm" data-id="' + h(c.id) + '" data-undo="1">' + icon('check') + h(t('received')) + '</button>' : '<button class="btn small primary" data-act="cash-confirm" data-id="' + h(c.id) + '">' + h(t('confirm_received')) + '</button>') : '') + '</div></div>').join('') + '</div>' : '<div class="card empty-box">' + h(t('no_cash')) + '</div>';
+      html += list.length ? '<div class="list">' + list.map(c => this.cashRow(c)).join('') + '</div>' : '<div class="card empty-box">' + h(t('no_cash')) + '</div>';
     } else if (seg === 'demand') {
       const list = (s.demand || []).filter(inR).sort((a, b) => b.ts - a.ts);
       html += list.length ? '<div class="list">' + list.map(d => '<div class="item"><div class="grow"><div class="t">' + h(d.modelName || d.note) + (d.size !== '' ? ', ' + h(d.size) : '') + '</div><div class="s">' + h(whenLabel(d.ts)) + ', ' + h(d.user) + (d.modelName && d.note ? ', ' + h(d.note) : '') + '</div></div></div>').join('') + '</div>' : '<div class="card empty-box">' + h(t('no_demand')) + '</div>';
@@ -402,6 +420,26 @@ const Owner = {
     return html;
   },
 
+  cashRow(c) {
+    let title, sub = whenLabel(c.ts) + ', ' + this.spotName(c.spot) + (c.user ? ', ' + c.user : ''), right = '';
+    if (c.kind === 'expense') title = t('expense') + (c.note ? ': ' + c.note : '');
+    else if (c.kind === 'handover') title = t('handed_by', { name: c.user });
+    else if (c.kind === 'count') title = t('cash_count_by', { name: c.user });
+    else title = t('cash_adjust') + (c.note ? ': ' + c.note : '');
+    if (c.how) sub += ', ' + t('how_' + c.how);
+    if (c.kind === 'handover' && c.note) sub += ', ' + c.note;
+    if (c.kind === 'count') sub += ', ' + t('count_cash_line', { exp: money(c.expected), act: money(c.amount) });
+    let acts = '';
+    const btn = (s, label, cls) => '<button class="btn small' + (cls ? ' ' + cls : '') + '" data-act="cash-confirm" data-id="' + h(c.id) + '" data-s="' + s + '">' + label + '</button>';
+    if (String(c.id).indexOf('q:') === 0) right = '<span class="tag warn">' + h(t('not_sent')) + '</span>';
+    else if (c.kind === 'handover') right = c.confirmed ? btn('undo', icon('check') + h(t('received')), 'link') : btn('ok', h(t('confirm_received')), 'primary');
+    else if (c.kind === 'expense' && c.status === 'pending') acts = '<div class="acts">' + btn('reject', h(t('reject'))) + btn('ok', h(t('approve')), 'primary') + '</div>';
+    else if (c.kind === 'expense') right = btn('undo', h(c.status === 'rejected' ? t('rejected') : t('approved')), 'link');
+    else if (c.kind === 'count') right = c.diff ? '<span class="tag ' + (c.diff < 0 ? 'bad' : 'warn') + '">' + h(signedMoney(c.diff)) + '</span>' : '<span class="tag ok">' + h(t('count_match')) + '</span>';
+    return '<div class="item' + (acts ? ' has-acts' : '') + '"><div class="grow"><div class="t">' + h(title) + '</div><div class="s">' + h(sub) + '</div></div>' +
+      '<div class="r"><b class="num' + (c.kind === 'expense' && c.status === 'rejected' ? ' muted strike' : '') + '">' + money(c.amount) + '</b>' + (right ? '<br>' + right : '') + '</div>' + acts + '</div>';
+  },
+
   saleRow(x) {
     const cancelled = /^Отмен/.test(x.status);
     const m = this.model(x.model);
@@ -410,7 +448,8 @@ const Owner = {
     let tag = cancelled ? '<span class="tag">' + h(t('cancelled')) + '</span>' : x.qty < 0 ? '<span class="tag warn">' + h(t('return_word')) + '</span>' : /^Возврат/.test(x.status) ? '<span class="tag warn">' + h(t('returned')) + '</span>' :
       below ? '<span class="tag bad">' + h(t('below_min_tag')) + '</span>' : diff ? '<span class="tag">' + (diff > 0 ? '+' : '') + money(diff) + '</span>' : '';
     return '<button class="item' + (cancelled ? ' cancelled' : '') + '" data-act="osale-open" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
-      '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(x.user) + ', ' + h(t('pay_' + x.pay)) + (App.ui.spot ? '' : ', ' + h(this.spotName(x.spot))) + '</div></div>' +
+      '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(x.user) + ', ' + h(t('pay_' + x.pay)) + (App.ui.spot ? '' : ', ' + h(this.spotName(x.spot))) + '</div>' +
+      (x.late ? '<div class="s warn-text">' + h(t('late_saved')) + '</div>' : '') + '</div>' +
       '<div class="r"><b class="num">' + money(x.sum) + '</b><br>' + tag + '</div></button>';
   },
 
@@ -421,27 +460,53 @@ const Owner = {
       '<button class="item" data-act="person-open" data-id=""><span class="ph thumb" style="display:grid;place-items:center;width:40px;height:40px;background:var(--pen-soft);color:var(--pen)">' + icon('plus') + '</span><div class="grow t">' + h(t('add_person')) + '</div></button></div>';
     html += '<h2>' + h(t('spots')) + '</h2><div class="list">' + s.spots.map(sp => '<button class="item" data-act="spot-open" data-id="' + h(sp.id) + '"><div class="grow"><div class="t">' + h(sp.name) + '</div><div class="s">' + h(sp.what) + (sp.sizeFrom ? ', ' + h(t('sizes_range', { a: sp.sizeFrom, b: sp.sizeTo })) : '') + '</div></div></button>').join('') +
       '<button class="item" data-act="spot-open" data-id=""><span class="ph thumb" style="display:grid;place-items:center;width:40px;height:40px;background:var(--pen-soft);color:var(--pen)">' + icon('plus') + '</span><div class="grow t">' + h(t('add_spot')) + '</div></button></div>';
-    html += '<h2>' + h(t('link_title')) + '</h2><div class="card"><p style="margin-top:0">' + h(t('link_text')) + '</p><div class="btns"><button class="btn" data-act="copy-link">' + h(t('copy_link')) + '</button>' +
-      '<a class="btn" href="https://wa.me/?text=' + encodeURIComponent(t('link_wa') + ' ' + setupLink()) + '" target="_blank" rel="noopener">WhatsApp</a></div></div>';
+    html += '<h2>' + h(t('devices')) + '</h2>' + this.devicesCard(s);
+    html += '<div class="card"><h3 style="margin-top:0">' + h(t('how_to_connect')) + '</h3><p class="muted small" style="margin:0">' + h(t('how_to_connect_text', { site: location.host })) + '</p></div>';
     html += '<h2>' + h(t('settings')) + '</h2><div class="list">' +
       (s.sheetUrl ? '<a class="item" href="' + h(s.sheetUrl) + '" target="_blank" rel="noopener" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">' + h(t('open_sheet')) + '</div><div class="s">' + h(t('open_sheet_sub')) + '</div></div></a>' : '') +
       '<button class="item" data-act="net"><div class="grow"><div class="t">' + h(t('net_title')) + '</div><div class="s">' + h(netState()[1]) + '</div></div></button>' +
       '<div class="item"><div class="grow t">' + h(t('language')) + '</div>' + langSwitch() + '</div>' +
       '<button class="item" data-act="logout"><div class="grow t bad">' + h(t('logout')) + '</div></button></div>';
+    html += '<p class="muted small center">' + h(t('version_line', { app: APP_VERSION, server: App.serverVersion || s.version || '—' })) + '</p>';
     return html;
+  },
+
+  devicesCard(s) {
+    const list = s.sessions || [];
+    let html = '';
+    if (s.security && (s.security.failsToday || s.security.locked)) html += '<p class="note ' + (s.security.locked ? 'bad' : 'warn') + '">' + h(s.security.locked ? t('att_locked') : t('fails_today', { n: s.security.failsToday })) + '</p>';
+    if (!list.length) return html + '<div class="card empty-box">' + h(t('no_devices')) + '</div>';
+    return html + '<p class="muted small">' + h(t('devices_hint')) + '</p><div class="list">' + list.map(x => '<div class="item"><div class="grow"><div class="t">' + h(x.name) + (x.current ? ' <span class="tag ok">' + h(t('this_device')) + '</span>' : '') + '</div>' +
+      '<div class="s">' + h(x.device || '—') + ', ' + h(t('last_seen', { when: agoLabel(x.lastSeen) })) + '</div></div>' +
+      (x.current ? '' : '<button class="btn small" data-act="session-revoke" data-id="' + h(x.id) + '" data-name="' + h(x.name) + '">' + h(t('sign_out')) + '</button>') + '</div>').join('') + '</div>';
   },
 
   // Владелец видит свои правки сразу, не дожидаясь ответа сервера.
   applyPending(s, queue) {
     if (!s || !s.models) return s;
     for (const op of queue) {
-      if (op.op === 'confirm') { const c = s.cash.find(x => x.id === op.cash); if (c) c.confirmed = !op.undo; }
+      if (op.op === 'confirm') {
+        const c = s.cash.find(x => x.id === op.cash);
+        if (c) { const st = op.status || (op.undo ? 'undo' : 'ok'); c.status = st === 'undo' ? 'pending' : st === 'reject' ? 'rejected' : 'ok'; c.confirmed = c.status === 'ok'; }
+      }
+      else if (op.op === 'revoke') { s.sessions = (s.sessions || []).filter(x => op.session ? x.id !== op.session : (x.person !== op.person || x.current)); }
       else if (op.op === 'check') { const p = s.intakes.find(x => x.id === op.intake); if (p) { p.checked = 'да'; if (op.sizes) { p.sizes = op.sizes; p.pairs = Object.values(op.sizes).reduce((a, b) => a + b, 0); } } }
       else if (op.op === 'model') { const m = s.models.find(x => x.id === op.model); if (m) Object.keys(op.fields).forEach(k => { if (k !== 'photo') m[k] = op.fields[k]; }); }
       else if (op.op === 'cancel') { const x = s.sales.find(y => y.id === op.sale); if (x) x.status = 'Отменена'; }
-      else if (op.op === 'person') { const p = s.people.find(x => x.id === op.person.id); if (p) Object.assign(p, op.person, { pin: op.person.pin || p.pin }); }
+      else if (op.op === 'person') {
+        const data = Object.assign({}, op.person); delete data.pin;
+        const p = s.people.find(x => x.id === data.id);
+        if (p) Object.assign(p, data); else s.people.push(Object.assign({ id: 'q:' + op.id }, data));
+      }
       else if (op.op === 'spot') { const sp = s.spots.find(x => x.id === op.spotData.id); if (sp) Object.assign(sp, op.spotData); }
-      else if (op.op === 'cash') { s.cash.unshift({ id: 'q:' + op.id, ts: op.ts, spot: op.spot, user: App.me.name, kind: op.kind, amount: op.amount, how: op.how || '', note: op.note || '', confirmed: op.kind !== 'expense' }); }
+      else if (op.op === 'cash') { s.cash.unshift({ id: 'q:' + op.id, ts: op.ts, spot: op.spot, user: App.me.name, kind: op.kind, amount: op.amount, how: op.how || '', note: op.note || '', confirmed: true, status: 'ok' }); }
+      else if (op.op === 'return') {
+        const x = s.sales.find(y => y.id === op.sale);
+        if (x && !x.status) {
+          x.status = 'Возврат';
+          s.sales.unshift(Object.assign({}, x, { id: 'q:' + op.id, ts: op.ts, qty: -1, price: op.price || x.price, sum: -(op.price || x.price), pay: op.pay || x.pay, status: '', ref: x.id, user: App.me.name, userId: App.me.id }));
+        }
+      }
       else if (op.op === 'count') {
         const st = (s.stock[op.spot] = s.stock[op.spot] || {}); const ms = st[op.model] = st[op.model] || {};
         Object.keys(op.actual).forEach(z => { ms[z] = op.actual[z]; });
@@ -470,9 +535,19 @@ function roundTopRect(x, y, w, hgt, r, fill, extra) {
   const d = 'M' + x + ',' + (y + hgt) + 'V' + (y + r) + 'Q' + x + ',' + y + ' ' + (x + r) + ',' + y + 'H' + (x + w - r) + 'Q' + (x + w) + ',' + y + ' ' + (x + w) + ',' + (y + r) + 'V' + (y + hgt) + 'Z';
   return '<path d="' + d + '" fill="' + fill + '"' + (extra || '') + '/>';
 }
-function setupLink() {
-  const base = location.origin + location.pathname;
-  return base + (App.api && App.api !== '/api' ? '#api=' + encodeURIComponent(App.api) : '');
+// Простые PIN (111111, 123456, 121212…) сервер не примет — проверяем заранее.
+function weakPin(pin) {
+  if (/^(\d)\1+$/.test(pin)) return true;
+  if ('01234567890123'.indexOf(pin) >= 0 || '98765432109876'.indexOf(pin) >= 0) return true;
+  return /^(\d\d)\1\1$/.test(pin) || /^(\d\d\d)\1$/.test(pin);
+}
+function randomPin() {
+  const b = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(b);
+    const pin = String(b[0] % 1000000).padStart(6, '0');
+    if (!weakPin(pin)) return pin;
+  }
 }
 
 // подсказка над столбиком (мышь или касание)
@@ -506,7 +581,7 @@ SHEETS.model = function (d) {
   const spotsWith = Object.keys(s.stock).filter(sp => s.stock[sp][m.id]);
   if (!spotsWith.includes(m.spot)) spotsWith.unshift(m.spot);
   let body = '<div class="row" style="margin-bottom:12px"><label style="cursor:pointer">' + Photos.html(m, 'thumb big') + '<input type="file" accept="image/*" data-change="model-photo" class="sr"></label>' +
-    '<div class="grow"><div class="muted small">' + h(m.id) + ', ' + h(Owner.spotName(m.spot)) + '</div><button class="btn link small" data-act="noop" onclick="this.parentNode.parentNode.querySelector(\'input[type=file]\').click()">' + h(t('photo_change')) + '</button></div></div>';
+    '<div class="grow"><div class="muted small">' + h(m.id) + ', ' + h(Owner.spotName(m.spot)) + '</div><button class="btn link small" data-act="pick-photo">' + h(t('photo_change')) + '</button></div></div>';
   body += spotsWith.map(sp => {
     const st = Owner.stockOf(m.id, sp);
     const sizes = Array.from(new Set(Object.keys(st).concat(sizesBetween(m.sizeFrom, m.sizeTo)))).sort(sizeSort);
@@ -577,8 +652,22 @@ SHEETS.osale = function (d) {
     (x.cost ? '<div class="kv"><span>' + h(t('profit_pair')) + '</span><b class="num">' + money(x.sum - x.cost * x.qty) + '</b></div>' : '') +
     (x.status ? '<div class="kv"><span>' + h(t('status')) + '</span><b>' + h(x.status) + '</b></div>' : '') +
     (x.note ? '<div class="kv"><span>' + h(t('comment')) + '</span><b>' + h(x.note) + '</b></div>' : '') + '</div>';
-  if (!x.status) body += '<div class="foot"><button class="btn danger block" data-act="osale-cancel" data-id="' + h(x.id) + '">' + h(t('cancel_sale')) + '</button><p class="muted small">' + h(t('owner_cancel_hint')) + '</p></div>';
+  if (!x.status && String(x.id).indexOf('q:') !== 0) body += '<div class="foot">' + (x.qty > 0 ? '<button class="btn block" data-act="oreturn-open" data-id="' + h(x.id) + '">' + icon('undo') + h(t('customer_return')) + '</button>' : '') +
+    '<button class="btn danger block" data-act="osale-cancel" data-id="' + h(x.id) + '">' + h(t('cancel_sale')) + '</button><p class="muted small">' + h(t('owner_cancel_hint')) + '</p></div>';
   return { title: h(x.modelName), body };
+};
+
+SHEETS.oreturn = function (d) {
+  const x = App.state.sales.find(y => y.id === d.id);
+  if (!x) return { title: '', body: '' };
+  const body = '<p>' + h(t('return_text', { name: x.modelName, size: x.size })) + '</p>' +
+    '<label class="field"><span>' + h(t('refund_sum_max', { max: money(x.price) })) + '</span><input class="input num" id="oret-price" inputmode="numeric" data-in="oret-price" value="' + h(d.price) + '"></label>' +
+    '<div class="field-label">' + h(t('refund_how')) + '</div><div class="seg">' +
+    '<button data-act="oret-pay" data-v="cash" aria-pressed="' + (d.pay === 'cash') + '">' + icon('cash') + h(t('pay_cash')) + '</button>' +
+    '<button data-act="oret-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button></div>' +
+    (d.pay !== x.pay ? '<p class="note warn">' + h(t('refund_other_method')) + '</p>' : '') +
+    '<div class="foot"><button class="btn primary block" data-act="oreturn-go">' + h(t('return_go')) + '</button></div>';
+  return { title: h(t('customer_return')), body };
 };
 
 SHEETS.person = function (d) {
@@ -591,10 +680,14 @@ SHEETS.person = function (d) {
       '<div class="row"><label class="field grow"><span>' + h(t('base_salary')) + '</span><input class="input num" inputmode="numeric" data-in="pf" data-k="base" id="pf-base" value="' + h(p.base || '') + '"></label>' +
       '<label class="field grow"><span>' + h(t('percent')) + '</span><input class="input num" inputmode="decimal" data-in="pf" data-k="percent" id="pf-percent" value="' + h(p.percent || '') + '"></label></div>';
   }
-  body += '<label class="field"><span>' + h(p.id ? t('pin_new') : t('pin')) + '</span><input class="input num" inputmode="numeric" data-in="pf" data-k="pin" id="pf-pin" value="' + h(d.pin || '') + '" maxlength="8" autocomplete="off" placeholder="' + h(p.role === 'owner' ? '6+' : '4+') + '"></label>' +
-    (p.id ? '<p class="muted small" style="margin-top:-8px">' + h(t('pin_current', { pin: p.pin || '' })) + '</p>' : '') +
-    '<p class="muted small">' + h(t('pin_rules')) + '</p>';
-  if (p.id) body += '<label class="row" style="gap:12px;min-height:44px"><input type="checkbox" data-change="pf-active" ' + (p.active ? 'checked' : '') + ' style="width:22px;height:22px"><span>' + h(t('works')) + '<br><span class="muted small">' + h(t('works_hint')) + '</span></span></label>';
+  body += '<div class="row" style="align-items:flex-end"><label class="field grow" style="margin-bottom:0"><span>' + h(p.id ? t('pin_new') : t('pin')) + '</span><input class="input num pin-input" inputmode="numeric" data-in="pf" data-k="pin" id="pf-pin" value="' + h(d.pin || '') + '" maxlength="6" autocomplete="off" placeholder="••••••"></label>' +
+    '<button class="btn" data-act="pf-gen">' + h(t('pin_generate')) + '</button></div>' +
+    '<p class="muted small">' + h(d.pin ? t('pin_tell') : t('pin_rules')) + '</p>';
+  if (p.id) {
+    const n = (App.state.sessions || []).filter(x => x.person === p.id).length;
+    body += '<label class="row" style="gap:12px;min-height:44px"><input type="checkbox" data-change="pf-active" ' + (p.active ? 'checked' : '') + ' style="width:22px;height:22px"><span>' + h(t('works')) + '<br><span class="muted small">' + h(t('works_hint')) + '</span></span></label>';
+    if (n) body += '<button class="btn block" data-act="person-revoke" style="margin-top:8px">' + h(t('sign_out_all_n', { n })) + '</button>';
+  }
   body += '<div class="foot"><button class="btn primary block" data-act="person-save">' + h(t('save')) + '</button></div>';
   return { title: h(p.id ? p.name : t('add_person')), body };
 };
@@ -629,6 +722,7 @@ Object.assign(ACTS, {
   'spot-f'(el) { App.ui.spot = el.dataset.v; render(); },
   'stock-seg'(el) { App.ui.stockSeg = el.dataset.v; render(); },
   'log-seg'(el) { App.ui.logSeg = el.dataset.v; render(); },
+  'goto-undo'() { App.tab = 'log'; App.ui.logSeg = 'sales'; App.ui.salesF = 'undo'; window.scrollTo(0, 0); render(); },
   'sales-f'(el) { App.ui.salesF = el.dataset.v; render(); },
   'goto-log'(el) { App.tab = 'log'; App.ui.logSeg = el.dataset.v; window.scrollTo(0, 0); render(); },
   'goto-stock'(el) { App.tab = 'stock'; App.ui.stockSeg = el.dataset.v; window.scrollTo(0, 0); render(); },
@@ -681,7 +775,7 @@ Object.assign(ACTS, {
     enqueue(op);
     closeSheet(); toast(t('checked_done'));
   },
-  'cash-confirm'(el) { enqueue({ op: 'confirm', cash: el.dataset.id, undo: !!el.dataset.undo }); },
+  'cash-confirm'(el) { enqueue({ op: 'confirm', cash: el.dataset.id, status: el.dataset.s || 'ok' }); },
   'owner-cash'(el) { Sheet.open('ownerCash', { kind: el.dataset.v, spot: App.ui.spot || App.state.spots[0].id, amount: '', how: 'kaspi', note: '' }); },
   'oc-how'(el) { Sheet.cur.data.how = el.dataset.v; Sheet.refresh(); },
   'oc-go'() {
@@ -708,8 +802,8 @@ Object.assign(ACTS, {
     const pin = String(d.pin || '').replace(/\D/g, '');
     if (!(p.name || '').trim()) { toast(t('need_name'), { bad: true }); return; }
     if (!p.id && !pin) { toast(t('need_pin'), { bad: true }); return; }
-    if (pin && (pin.length < (p.role === 'owner' ? 6 : 4) || pin[0] === '0')) { toast(t('err_bad_pin_rules'), { bad: true }); return; }
-    if (pin && App.state.people.some(x => x.pin === pin && x.id !== p.id)) { toast(t('err_pin_taken'), { bad: true }); return; }
+    if (pin && pin.length !== 6) { toast(t('err_bad_pin_len'), { bad: true }); return; }
+    if (pin && weakPin(pin)) { toast(t('err_weak_pin'), { bad: true }); return; }
     const person = { id: p.id || '', name: p.name.trim(), role: p.role, spot: p.role === 'owner' ? '' : p.spot, base: Number(p.base) || 0, percent: Number(String(p.percent || '').replace(',', '.')) || 0, active: p.active !== false };
     if (pin) person.pin = pin;
     enqueue({ op: 'person', person });
@@ -725,14 +819,33 @@ Object.assign(ACTS, {
     enqueue({ op: 'spot', spotData: { id: sp.id || '', name: sp.name.trim(), what: (sp.what || '').trim(), sizeFrom: sp.sizeFrom || '', sizeTo: sp.sizeTo || '' } });
     closeSheet(); toast(t('saved'));
   },
-  async 'copy-link'() {
-    const link = setupLink();
-    try { await navigator.clipboard.writeText(link); toast(t('copied')); } catch (e) { prompt(t('copy_manual'), link); }
-  },
+  'pick-photo'() { const el = document.querySelector('#sheet-root input[type=file]'); if (el) el.click(); },
   async 'copy-buy'() {
     const text = Owner.buyText();
     if (navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
-    try { await navigator.clipboard.writeText(text); toast(t('copied')); } catch (e) { prompt(t('copy_manual'), text); }
+    copyText(text);
+  },
+  'goto-more'() { App.tab = 'more'; window.scrollTo(0, 0); render(); },
+  async 'session-revoke'(el) {
+    if (!(await ask(t('revoke_q', { name: el.dataset.name }), t('sign_out'), { danger: true }))) return;
+    enqueue({ op: 'revoke', session: el.dataset.id });
+    toast(t('revoked'));
+  },
+  async 'person-revoke'() {
+    const p = Sheet.cur.data.p;
+    if (!(await ask(t('revoke_all_q', { name: p.name }), t('sign_out_all'), { danger: true }))) return;
+    enqueue({ op: 'revoke', person: p.id });
+    closeSheet(); toast(t('revoked'));
+  },
+  'pf-gen'() { Sheet.cur.data.pin = randomPin(); Sheet.refresh(); },
+  'oreturn-open'(el) { const x = App.state.sales.find(y => y.id === el.dataset.id); if (x) Sheet.open('oreturn', { id: x.id, price: x.price, pay: x.pay }); },
+  'oret-pay'(el) { Sheet.cur.data.pay = el.dataset.v; Sheet.refresh(); },
+  async 'oreturn-go'() {
+    const d = Sheet.cur.data, x = App.state.sales.find(y => y.id === d.id); if (!x) return;
+    const price = Math.round(Number(d.price) || 0);
+    if (!(price > 0) || price > x.price) { toast(t('refund_bad', { max: money(x.price) }), { bad: true }); return; }
+    enqueue({ op: 'return', sale: x.id, price, pay: d.pay });
+    closeSheet(); toast(t('return_done_sum', { sum: money(price), how: t(d.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
   },
 });
 
@@ -748,7 +861,8 @@ Object.assign(INPUTS, {
   count(el) { Sheet.cur.data.actual[el.dataset.k] = el.value.replace(/\D/g, ''); },
   'count-note'(el) { Sheet.cur.data.note = el.value; },
   chk(el) { Sheet.cur.data[el.dataset.k] = el.value.replace(/\D/g, ''); },
-  pf(el) { if (el.dataset.k === 'pin') Sheet.cur.data.pin = el.value; else Sheet.cur.data.p[el.dataset.k] = el.value; },
+  pf(el) { if (el.dataset.k === 'pin') { el.value = el.value.replace(/\D/g, '').slice(0, 6); Sheet.cur.data.pin = el.value; } else Sheet.cur.data.p[el.dataset.k] = el.value; },
+  'oret-price'(el) { Sheet.cur.data.price = el.value.replace(/\D/g, ''); },
   'pf-spot'(el) { Sheet.cur.data.p.spot = el.value; },
   'pf-active'(el) { Sheet.cur.data.p.active = el.checked; },
   spf(el) { Sheet.cur.data.sp[el.dataset.k] = el.value; },

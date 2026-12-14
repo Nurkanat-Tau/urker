@@ -291,3 +291,18 @@ textarea.input { min-height: 80px; resize: vertical; }
 
 .tip { position: absolute; top: 0; z-index: 3; width: 170px; padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--line);
   box-shadow: 0 6px 20px rgba(24,32,44,.14); font-size: 13px; line-height: 1.45; pointer-events: none; }
+
+/* ── версия 2 ───────────────────────────────────────────── */
+.center { text-align: center; }
+.strike { text-decoration: line-through; }
+.list > .item.has-acts { flex-wrap: wrap; }
+.item .acts { flex-basis: 100%; display: flex; gap: 8px; justify-content: flex-end; }
+.item .acts .btn { min-width: 120px; }
+.dots.busy span.on { animation: pin-wait 1s ease-in-out infinite; }
+@keyframes pin-wait { 50% { opacity: .35; } }
+.keypad button:disabled { opacity: .5; }
+.keypad > span { height: 68px; }
+.pin-input { letter-spacing: .3em; font-size: 20px; }
+textarea.input { width: 100%; min-height: 160px; resize: vertical; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .dots.busy span.on { animation: none; opacity: .6; } }
+.warn-text { color: var(--warn); }

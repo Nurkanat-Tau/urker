@@ -1,9 +1,14 @@
-// Общее: хранение, связь с Google, очередь операций (работает без интернета), окна, формат.
+// Общее: хранение, связь с сервером, очередь операций (работает без интернета), вход, окна, формат.
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
+const APP_VERSION = '2.0.0';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
+const PIN_LEN = 6;
+const LOCK_AFTER = { owner: 12 * 3600e3, seller: 7 * DAY }; // не пользовались столько — снова спросить PIN
+const POLL = { owner: 180e3, seller: 90e3 };
+const BATCH = 40;
 
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -17,11 +22,46 @@ const App = {
   me: LS.get('ss-me', null),
   lang: LS.get('ss-lang', CFG.lang || 'ru'),
   server: LS.get('ss-state', null),   // последнее состояние с сервера
-  queue: LS.get('ss-queue', []),      // ещё не отправленные операции
-  failed: LS.get('ss-failed', []),    // операции, которые сервер отклонил
+  serverKey: '',                      // отпечаток состояния — перерисовываем, только если что-то изменилось
+  queue: [],                          // ещё не отправленные операции ЭТОГО человека
+  failed: [],                         // операции, которые сервер отклонил
+  sending: new Set(),                 // id операций, которые сейчас в пути
+  refs: LS.get('ss-refs', {}),        // id операции → номер документа (S-0012)
   state: null,                        // server + очередь (то, что видит человек)
-  net: 'idle', netErr: '', lastOk: LS.get('ss-last-ok', 0),
+  net: 'idle', netErr: '', lastOk: LS.get('ss-last-ok', 0), serverVersion: '',
+  active: LS.get('ss-active', Date.now()), locked: false,
   tab: null, ui: {},
+};
+
+// ─── очередь — у каждого человека своя ─────────────────────
+// Записи Айгерим уходят только с её входом, даже если на этом телефоне потом вошёл Ерлан.
+
+const Q = {
+  key: id => 'ss-queue:' + id,
+  fkey: id => 'ss-failed:' + id,
+  load() {
+    if (!App.me) { App.queue = []; App.failed = []; return; }
+    App.queue = LS.get(Q.key(App.me.id), []);
+    App.failed = LS.get(Q.fkey(App.me.id), []);
+  },
+  save() {
+    if (!App.me) return true;
+    const ok = LS.set(Q.key(App.me.id), App.queue);
+    Q.index();
+    return ok;
+  },
+  saveFailed() { if (App.me) LS.set(Q.fkey(App.me.id), App.failed); },
+  // кто ещё ждёт отправки на этом телефоне (показываем на экране входа)
+  index() {
+    const idx = LS.get('ss-pending', {});
+    if (App.me) { if (App.queue.length) idx[App.me.id] = { name: App.me.name, n: App.queue.length }; else delete idx[App.me.id]; }
+    LS.set('ss-pending', idx);
+    return idx;
+  },
+  others() {
+    const idx = LS.get('ss-pending', {});
+    return Object.keys(idx).filter(id => !App.me || id !== App.me.id).map(id => idx[id]).filter(x => x && x.n > 0);
+  },
 };
 
 // ─── текст и формат ──────────────────────────────────────
@@ -34,6 +74,7 @@ function t(key, vars) {
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : m));
   return s;
 }
+function errText(code) { const k = 'err_' + code; const s = t(k); return s === k ? t('err_unknown') : s; }
 
 function h(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,9 +82,11 @@ function h(s) {
 
 function money(n, noSign) {
   const v = Math.round(Number(n) || 0);
-  const s = Math.abs(v).toLocaleString('ru-RU').replace(/\s/g, ' ');
-  return (v < 0 ? '−' : '') + s + (noSign ? '' : ' ₸');
+  const s = Math.abs(v).toLocaleString('ru-RU').replace(/\s/g, ' ');
+  return (v < 0 ? '−' : '') + s + (noSign ? '' : ' ₸');
 }
+function signedMoney(n) { return (n > 0 ? '+' : '') + money(n); }
+function digits(v) { return Number(String(v == null ? '' : v).replace(/\D/g, '')) || 0; }
 
 function plural(n, forms) { // forms: [1, 2-4, 5+] — для русского; в казахском одна форма
   n = Math.abs(n) % 100; const n1 = n % 10;
@@ -52,7 +95,7 @@ function plural(n, forms) { // forms: [1, 2-4, 5+] — для русского; 
   if (n1 === 1) return forms[0];
   return forms[2];
 }
-function pairs(n) { return n + ' ' + (App.lang === 'kk' ? 'жұп' : plural(n, ['пара', 'пары', 'пар'])); }
+function pairs(n) { return n + ' ' + (App.lang === 'kk' ? 'жұп' : plural(n, ['пара', 'пары', 'пар'])); }
 
 function dayOf(ts) { return new Date(Number(ts) + TZ_H * 3600e3).toISOString().slice(0, 10); }
 function dayStart(day) { return Date.parse(day + 'T00:00:00Z') - TZ_H * 3600e3; }
@@ -62,12 +105,18 @@ function timeOf(ts) { const d = new Date(Number(ts) + TZ_H * 3600e3); return Str
 function dateLabel(day, withYear) {
   const [y, m, d] = day.split('-').map(Number);
   const months = t('months').split(',');
-  return d + ' ' + months[m - 1] + (withYear ? ' ' + y : '');
+  return d + ' ' + months[m - 1] + (withYear ? ' ' + y : '');
 }
 function whenLabel(ts) {
   const d = dayOf(ts), td = today();
   const dl = d === td ? t('today') : d === addDays(td, -1) ? t('yesterday') : dateLabel(d);
   return dl + ', ' + timeOf(ts);
+}
+function agoLabel(ts) {
+  const min = Math.floor((Date.now() - ts) / 60000);
+  if (min < 2) return t('just_now');
+  if (min < 60) return t('min_ago', { n: min });
+  return whenLabel(ts);
 }
 function sizeSort(a, b) { return (Number(a) - Number(b)) || String(a).localeCompare(String(b)); }
 function sizesBetween(from, to) {
@@ -77,10 +126,13 @@ function sizesBetween(from, to) {
   return out;
 }
 function uuid() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  return 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const b = new Uint8Array(16); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(b) : b.forEach((_, i) => { b[i] = Math.random() * 256; });
+  return Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 }
 function clone(o) { return o == null ? o : JSON.parse(JSON.stringify(o)); }
+function isCancelled(x) { return /^Отмен/.test(x.status || ''); }
+function isReturned(x) { return /^Возврат/.test(x.status || ''); }
 
 // ─── значки ──────────────────────────────────────────────
 
@@ -104,6 +156,8 @@ const ICONS = {
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>',
   share: '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  count: '<path d="M4 7h16M4 12h16M4 17h10"/><path d="M17 15l2 2 3-4"/>',
 };
 function icon(name, cls) { return '<svg class="i ' + (cls || '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (ICONS[name] || '') + '</svg>'; }
 
@@ -122,13 +176,14 @@ const Photos = {
       if (cached && cached.ts >= m.photo) { this.mem.set(m.id, cached); continue; }
       need.push(m.id);
     }
-    let changed = need.length === 0 ? false : null;
+    let changed = false;
     for (let i = 0; i < need.length; i += 30) {
       try {
         const j = await post({ a: 'photos', t: App.token, ids: need.slice(i, i + 30) });
         if (!j.ok) break;
         for (const id of Object.keys(j.photos || {})) {
           const p = j.photos[id];
+          if (!/^data:image\/(jpeg|webp|png);base64,/.test(String(p.data || ''))) continue;
           this.mem.set(id, p);
           this.toCache(id, p);
           changed = true;
@@ -185,16 +240,13 @@ function compressPhoto(file) {
 
 // ─── связь с сервером ────────────────────────────────────
 
+// Адрес сервера вшит в приложение (config.js). Ссылок и ручной настройки нет:
+// человек открывает сайт и вводит PIN.
 function resolveApi() {
-  const m = location.hash.match(/api=([^&]+)/);
-  if (m) {
-    const u = decodeURIComponent(m[1]);
-    if (/^https:\/\/script\.google(usercontent)?\.com\/[\w\-\/.]+$/.test(u) || u === '/api') {
-      if (u !== LS.get('ss-api', '')) { LS.set('ss-api', u); }
-    }
-    history.replaceState(null, '', location.pathname + location.search);
-  }
-  return LS.get('ss-api', '') || CFG.apiUrl || (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? '/api' : '');
+  LS.del('ss-api'); // старая версия запоминала адрес из ссылки — больше не используем
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return '/api';
+  const u = String(CFG.apiUrl || '').trim();
+  return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) ? u : '';
 }
 
 async function post(body, timeout) {
@@ -203,19 +255,21 @@ async function post(body, timeout) {
   try {
     const r = await fetch(App.api, {
       method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      signal: ctl.signal, redirect: 'follow', cache: 'no-store',
+      signal: ctl.signal, redirect: 'follow', cache: 'no-store', credentials: 'omit',
     });
     if (!r.ok) { const e = new Error('http ' + r.status); e.net = true; throw e; }
-    const j = await r.json();
-    if (!j.ok && j.err === 'auth' && body.a !== 'login') { logout(true); }
-    return j;
+    let j;
+    try { j = await r.json(); } catch (e) { const e2 = new Error('bad_response'); e2.net = false; throw e2; }
+    if (j && j.version) App.serverVersion = j.version;
+    if (j && !j.ok && j.err === 'auth' && body.a !== 'login' && body.a !== 'logout' && body.t === App.token) sessionEnded();
+    return j || {};
   } catch (e) {
     if (e.name === 'AbortError' || e instanceof TypeError) e.net = true;
     throw e;
   } finally { clearTimeout(timer); }
 }
 
-let syncing = null, syncAgain = false;
+let syncing = null, syncAgain = false, busyTimer = 0;
 function sync() {
   if (syncing) { syncAgain = true; return syncing; }
   syncing = doSync().finally(() => {
@@ -226,32 +280,39 @@ function sync() {
 }
 
 async function doSync() {
-  if (!App.token || !App.api) return;
-  const ops = App.queue.slice(0, 40);
+  if (!App.token || !App.api || !App.me) return;
+  const token = App.token, me = App.me.id;
+  const ops = App.queue.slice(0, BATCH);
+  ops.forEach(op => App.sending.add(op.id));
+  const prevNet = App.net;
   App.net = 'sending'; renderNet();
+  let changed = false;
   try {
-    const body = { a: 'sync', t: App.token, ops };
-    if (App.me && App.me.role === 'owner') body.report = Owner.range();
+    const body = { a: 'sync', t: token, ops, sentAt: Date.now() };
+    if (App.me.role === 'owner') body.report = Owner.range();
     const j = await post(body, ops.length ? 60000 : 30000);
-    if (!App.token) return;
+    if (App.token !== token || !App.me || App.me.id !== me) return; // пока ждали ответа, человек вышел
     if (!j.ok) {
       App.net = 'error'; App.netErr = j.err || '';
-      if (j.err === 'busy') setTimeout(sync, 4000);
+      if (j.err === 'busy') { clearTimeout(busyTimer); busyTimer = setTimeout(sync, 4000 + Math.random() * 3000); }
     } else {
-      handleResults(ops, j.results || []);
-      if (j.me) { App.me = j.me; LS.set('ss-me', j.me); }
-      if (j.state) setServer(j.state);
+      if (handleResults(ops, j.results || [])) changed = true;
+      if (j.me) { App.me = Object.assign({}, App.me, j.me); LS.set('ss-me', App.me); }
+      if (j.state) changed = setServer(j.state) || changed;
       App.net = 'ok'; App.netErr = ''; App.lastOk = Date.now(); LS.set('ss-last-ok', App.lastOk);
-      if (App.queue.length && ops.length === 40) syncAgain = true;
+      if (App.queue.length && ops.length === BATCH) syncAgain = true;
     }
   } catch (e) {
     App.net = e.net ? 'offline' : 'error';
     App.netErr = e.net ? '' : String(e.message || e);
+  } finally {
+    ops.forEach(op => App.sending.delete(op.id));
   }
-  recompute();
-  render();
+  if (changed || !App.state) { recompute(); render(); }
+  else if (App.net !== prevNet || ops.length) renderNet();
 }
 
+// Ответ сервера по каждой операции: записано / отклонено (насовсем) / сбой (повторим).
 function handleResults(ops, results) {
   const byId = {};
   results.forEach(r => { byId[r.id] = r; });
@@ -262,7 +323,7 @@ function handleResults(ops, results) {
     if (!r) return;
     if (r.ok) {
       drop.add(op.id);
-      if (r.ref) { App.refs = App.refs || {}; App.refs[op.id] = String(r.ref).split(' ')[0]; }
+      if (r.ref) App.refs[op.id] = String(r.ref).split(' ')[0];
       if (r.model && op.tempId) {
         App.queue.forEach(q => { if (q.model === op.tempId) q.model = r.model; });
         if (App.ui.model === op.tempId) App.ui.model = r.model;
@@ -273,61 +334,137 @@ function handleResults(ops, results) {
       drop.add(op.id);
       errors.push({ op, err: r.err, at: Date.now() });
     } else {
-      op.tries = (op.tries || 0) + 1;
-      if (op.tries >= 8) { drop.add(op.id); errors.push({ op, err: r.err || 'server', at: Date.now() }); }
+      // сбой на сервере: операция остаётся в очереди и уйдёт со следующей попыткой — ничего не теряем
+      const q = App.queue.find(x => x.id === op.id);
+      if (q) q.tries = (q.tries || 0) + 1;
     }
   });
+  if (!drop.size && !errors.length) { Q.save(); return false; }
   App.queue = App.queue.filter(op => !drop.has(op.id));
-  LS.set('ss-queue', App.queue);
+  Q.save();
+  // номера документов храним недолго — они нужны только для быстрой отмены
+  const keys = Object.keys(App.refs);
+  if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete App.refs[k]);
+  LS.set('ss-refs', App.refs);
   if (errors.length) {
     App.failed = errors.concat(App.failed).slice(0, 30);
-    LS.set('ss-failed', App.failed);
-    toast(t('err_rejected', { n: errors.length, why: t('err_' + errors[0].err) }), { bad: true, ms: 9000 });
+    Q.saveFailed();
+    toast(t('err_rejected', { n: errors.length, why: errText(errors[0].err) }), { bad: true, ms: 9000, action: t('details'), fn: () => Sheet.open('net') });
   }
+  return true;
+}
+
+function stateKey(state) {
+  if (!state) return '';
+  const copy = Object.assign({}, state);
+  delete copy.now;
+  return JSON.stringify(copy);
 }
 
 function setServer(state) {
-  App.server = state;
-  if (!LS.set('ss-state', state)) { LS.del('ss-state'); }
+  const key = stateKey(state);
+  if (key === App.serverKey && App.server) return false;
+  App.server = state; App.serverKey = key;
+  if (!LS.set('ss-state', state)) LS.del('ss-state');
   if (state && state.models) Photos.load(state.models).then(ch => { if (ch) render(); });
+  return true;
 }
 
 // Добавить операцию: сначала на телефон, потом — на сервер (когда будет связь).
 function enqueue(op) {
   op.id = uuid();
   op.ts = Date.now();
+  op.by = App.me.id;
   App.queue.push(op);
-  if (!LS.set('ss-queue', App.queue)) toast(t('err_storage'), { bad: true });
+  if (!Q.save()) toast(t('err_storage'), { bad: true });
   recompute();
   render();
   sync();
   return op;
 }
 
-function recompute() {
-  App.state = App.me && App.me.role === 'owner' ? Owner.applyPending(clone(App.server), App.queue) : Seller.applyPending(clone(App.server), App.queue);
+// Убрать ещё не отправленную операцию. Если она уже в пути — вернуть false.
+function unqueue(opId) {
+  if (App.sending.has(opId)) return false;
+  const i = App.queue.findIndex(q => q.id === opId);
+  if (i < 0) return false;
+  App.queue.splice(i, 1);
+  Q.save(); recompute(); render();
+  return true;
 }
 
-// ─── вход / выход ────────────────────────────────────────
+function recompute() {
+  if (!App.me || !App.server) { App.state = null; return; }
+  App.state = App.me.role === 'owner' ? Owner.applyPending(clone(App.server), App.queue) : Seller.applyPending(clone(App.server), App.queue);
+}
+
+// ─── вход, выход, блокировка ─────────────────────────────
+
+function deviceLabel() {
+  const ua = navigator.userAgent || '';
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+  const br = /YaBrowser/.test(ua) ? 'Яндекс' : /SamsungBrowser/.test(ua) ? 'Samsung' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' :
+    /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  const m = ua.match(/Android [\d.]+; ([^;)]+)\)/);
+  const model = m && !/^K$/.test(m[1].trim()) ? m[1].trim() : '';
+  const app = window.matchMedia && matchMedia('(display-mode: standalone)').matches ? ' (' + t('as_app') + ')' : '';
+  return ([model || os, br].filter(Boolean).join(', ') || 'Браузер') + app;
+}
 
 async function login(pin) {
-  const j = await post({ a: 'login', pin });
+  const j = await post({ a: 'login', pin, device: deviceLabel() });
   if (!j.ok) return j;
+  const prev = App.me;
+  const oldToken = App.token;
   App.token = j.token; App.me = j.me;
   LS.set('ss-token', j.token); LS.set('ss-me', j.me);
-  App.server = null; App.state = null; App.tab = null;
+  // тот же человек после блокировки — оставляем экран; другой — всё с чистого листа
+  if (!prev || prev.id !== j.me.id) { App.server = null; App.serverKey = ''; App.state = null; App.tab = null; App.ui = {}; LS.del('ss-state'); }
+  if (oldToken && oldToken !== j.token) post({ a: 'logout', t: oldToken }, 8000).catch(() => {});
+  Q.load();
+  App.locked = false; markActive(true);
+  recompute();
   try { await doSync(); } catch (e) {}
   return j;
 }
 
-function logout(expired) {
-  if (App.queue.length && !expired && !confirm(t('logout_pending', { n: App.queue.length }))) return;
-  App.token = ''; App.me = null; App.server = null; App.state = null;
-  ['ss-token', 'ss-me', 'ss-state'].forEach(LS.del);
-  if (!expired) { App.queue = []; LS.set('ss-queue', []); }
+async function logout() {
+  const n = App.queue.length;
+  const ok = await ask(n ? t('logout_pending', { n, name: App.me ? App.me.name : '' }) : t('logout_q'), t('logout'));
+  if (!ok) return;
+  if (App.token && App.api) post({ a: 'logout', t: App.token }, 8000).catch(() => {});
+  endSession();
+}
+
+// Сервер не принял вход (PIN сменили, вход отозвали, долго не заходили).
+function sessionEnded() {
+  if (!App.token) return;
+  endSession();
+  toast(t('err_auth'), { bad: true, ms: 8000 });
+}
+
+function endSession() {
+  Q.save(); // очередь остаётся на телефоне и уйдёт при следующем входе этого человека
+  App.token = ''; App.me = null; App.server = null; App.serverKey = ''; App.state = null; App.locked = false;
+  App.queue = []; App.failed = []; App.tab = null; App.ui = {};
+  ['ss-token', 'ss-me', 'ss-state', 'ss-refs'].forEach(LS.del);
+  App.refs = {};
+  pinBuf = '';
   closeSheet(true);
   render();
-  if (expired) toast(t('err_auth'), { bad: true });
+}
+
+function markActive(force) {
+  const n = Date.now();
+  if (force || n - App.active > 60000) { App.active = n; LS.set('ss-active', n); }
+}
+function checkLock() {
+  if (!App.token || !App.me || App.locked) return;
+  if (Date.now() - App.active > LOCK_AFTER[App.me.role]) {
+    App.locked = true; pinBuf = ''; App.ui.pinMsg = '';
+    closeSheet(true);
+    render();
+  }
 }
 
 // ─── экран ───────────────────────────────────────────────
@@ -335,17 +472,27 @@ function logout(expired) {
 function render() {
   const root = document.getElementById('app');
   document.documentElement.lang = App.lang === 'kk' ? 'kk' : 'ru';
-  if (!App.api) { root.innerHTML = renderSetup(); return; }
-  if (!App.token || !App.me) { root.innerHTML = renderLogin(); return; }
-  if (!App.state) { root.innerHTML = '<div class="login"><p class="muted">' + h(App.net === 'offline' ? t('net_offline_first') : t('loading')) + '</p>' +
-    (App.net === 'offline' || App.net === 'error' ? '<button class="btn" data-act="retry">' + icon('refresh') + h(t('retry')) + '</button>' : '') + '</div>'; return; }
+  if (!App.api) { root.innerHTML = renderNoServer(); return; }
+  if (!App.token || !App.me || App.locked) { root.innerHTML = renderLogin(); return; }
+  if (!App.state) {
+    root.innerHTML = '<div class="login"><p class="muted">' + h(App.net === 'offline' ? t('net_offline_first') : t('loading')) + '</p>' +
+      (App.net === 'offline' || App.net === 'error' ? '<button class="btn" data-act="retry">' + icon('refresh') + h(t('retry')) + '</button>' : '') + '</div>';
+    return;
+  }
+  // запоминаем, где человек печатал, — после перерисовки курсор останется там же
+  const a = document.activeElement;
+  const keep = a && a.id && root.contains(a) ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
   const scrollY = window.scrollY;
   root.innerHTML = App.me.role === 'owner' ? Owner.render() : Seller.render();
   window.scrollTo(0, scrollY);
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) { el.focus({ preventScroll: true }); try { if (keep.s != null) el.setSelectionRange(keep.s, keep.e); } catch (e) {} }
+  }
   // Окно перерисовываем, только если человек сейчас ничего в нём не печатает.
   if (Sheet.cur) {
-    const a = document.activeElement;
-    const typing = a && a.closest && a.closest('.sheet') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+    const ae = document.activeElement;
+    const typing = ae && ae.closest && ae.closest('.sheet') && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName);
     if (!typing) Sheet.refresh();
   }
 }
@@ -369,24 +516,25 @@ function langSwitch() {
     '<button data-act="lang" data-v="ru" aria-pressed="' + (App.lang === 'ru') + '">РУС</button></div>';
 }
 
-function renderSetup() {
-  return '<div class="login">' + logoSvg() + '<h1>' + h(t('setup_title')) + '</h1>' +
-    '<p class="muted" style="max-width:420px;text-align:center">' + h(t('setup_text')) + '</p>' +
-    '<label class="field" style="width:100%;max-width:420px"><span>' + h(t('setup_label')) + '</span>' +
-    '<input class="input" id="api-url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>' +
-    '<button class="btn primary" data-act="save-api" style="min-width:200px">' + h(t('save')) + '</button>' + langSwitch() + '</div>';
+function renderNoServer() {
+  return '<div class="login">' + logoSvg() + '<h1>' + h(t('app_name')) + '</h1>' +
+    '<p class="muted center" style="max-width:420px">' + h(t('no_server')) + '</p>' + langSwitch() + '</div>';
 }
 
-let pinBuf = '';
+let pinBuf = '', pinBusy = false;
 function renderLogin() {
-  const dots = Array.from({ length: Math.max(4, pinBuf.length) }, (_, i) => '<span class="' + (i < pinBuf.length ? 'on' : '') + '"></span>').join('');
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'];
-  return '<div class="login">' + logoSvg() + '<h1>' + h(t('app_name')) + '</h1>' +
-    '<p class="muted" id="pin-msg" role="status">' + h(App.ui.pinMsg || t('enter_pin')) + '</p>' +
-    '<div class="dots" aria-hidden="true">' + dots + '</div>' +
+  const dots = Array.from({ length: PIN_LEN }, (_, i) => '<span class="' + (i < pinBuf.length ? 'on' : '') + '"></span>').join('');
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', ''];
+  const locked = App.locked && App.me;
+  const others = Q.others();
+  return '<div class="login">' + logoSvg() + '<h1>' + h(locked ? App.me.name : t('app_name')) + '</h1>' +
+    '<p class="muted" id="pin-msg" role="status" aria-live="polite">' + h(App.ui.pinMsg || (locked ? t('locked_hint') : t('enter_pin'))) + '</p>' +
+    '<div class="dots' + (pinBusy ? ' busy' : '') + '" aria-hidden="true">' + dots + '</div>' +
     '<div class="keypad">' + keys.map(k => k === 'del' ? '<button class="ghost" data-act="pin-del" aria-label="' + h(t('erase')) + '">' + h(t('erase')) + '</button>'
-      : k === 'ok' ? '<button class="ghost" data-act="pin-ok" style="color:var(--pen);font-weight:500">' + h(t('enter')) + '</button>'
-      : '<button data-act="pin" data-v="' + k + '">' + k + '</button>').join('') + '</div>' +
+      : k === '' ? '<span></span>'
+      : '<button data-act="pin" data-v="' + k + '"' + (pinBusy ? ' disabled' : '') + '>' + k + '</button>').join('') + '</div>' +
+    (locked ? '<button class="btn link" data-act="not-me">' + h(t('not_me')) + '</button>' : '') +
+    (others.length ? '<p class="note small" style="max-width:360px">' + h(t('others_pending', { list: others.map(o => o.name + ' (' + o.n + ')').join(', ') })) + '</p>' : '') +
     langSwitch() + '</div>';
 }
 
@@ -412,15 +560,17 @@ const Sheet = {
     if (!fn) { root.innerHTML = ''; return; }
     const prev = root.querySelector('.sheet');
     const scroll = prev ? prev.scrollTop : 0;
-    const active = document.activeElement && root.contains(document.activeElement) ? document.activeElement.id : '';
+    const ae = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
+    const active = ae ? ae.id : '';
     const out = fn(this.cur.data);
-    root.innerHTML = '<div class="overlay" data-act="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-label="' + h(out.title) + '">' +
+    root.innerHTML = '<div class="overlay" data-act="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-label="' + h(out.title.replace(/<[^>]*>/g, '')) + '">' +
       '<div class="sheet-head"><h2>' + out.title + '</h2><button class="x" data-act="close" aria-label="' + h(t('close')) + '">' + icon('x') + '</button></div>' +
       out.body + '</div></div>';
     const sh = root.querySelector('.sheet');
     if (!first) sh.scrollTop = scroll;
-    if (active) { const el = document.getElementById(active); if (el) { el.focus(); if (el.setSelectionRange && el.type !== 'number' && typeof el.value === 'string') { const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } } }
+    if (active) { const el = document.getElementById(active); if (el) { el.focus({ preventScroll: true }); if (el.setSelectionRange && el.type !== 'number' && typeof el.value === 'string') { const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } } }
     else if (first && out.focus) { const el = document.getElementById(out.focus); if (el) el.focus(); }
+    else if (first) { const x = sh.querySelector('.x'); if (x) x.focus({ preventScroll: true }); }
     document.body.style.overflow = 'hidden';
   },
   close(fromPop) {
@@ -438,6 +588,7 @@ window.addEventListener('popstate', () => { if (Sheet.cur) Sheet.close(true); })
 // Простое окно «да/нет» поверх всего
 function ask(text, okLabel, opts) {
   return new Promise(resolve => {
+    const prevFocus = document.activeElement;
     const box = document.createElement('div');
     box.className = 'overlay'; box.style.zIndex = 90;
     box.innerHTML = '<div class="sheet" role="alertdialog" aria-modal="true" style="max-width:440px"><p style="font-size:17px;margin:12px 0 18px">' + h(text) + '</p>' +
@@ -446,9 +597,12 @@ function ask(text, okLabel, opts) {
       '<button class="btn ' + (opts && opts.danger ? 'danger' : 'primary') + '" data-x="1">' + h(okLabel || t('ok')) + '</button></div></div>';
     document.body.appendChild(box);
     box.querySelector('[data-x="1"]').focus();
+    const done = v => { box.remove(); document.removeEventListener('keydown', onKey, true); if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch (e) {} resolve(v); };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+    document.addEventListener('keydown', onKey, true);
     box.addEventListener('click', e => {
       const b = e.target.closest('[data-x]');
-      if (b || e.target === box) { box.remove(); resolve(b ? b.dataset.x === '1' : false); }
+      if (b || e.target === box) done(b ? b.dataset.x === '1' : false);
     });
   });
 }
@@ -456,6 +610,8 @@ function ask(text, okLabel, opts) {
 let toastTimer = 0;
 function toast(text, opts) {
   opts = opts || {};
+  text = String(text || '');
+  text = text.charAt(0).toUpperCase() + text.slice(1);
   const el = document.getElementById('toast');
   el.innerHTML = '<div class="msg' + (opts.bad ? ' bad' : '') + '"><span class="grow">' + h(text) + '</span>' +
     (opts.action ? '<button data-act="toast-action">' + h(opts.action) + '</button>' : '') + '</div>';
@@ -463,6 +619,15 @@ function toast(text, opts) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.innerHTML = ''; App.toastFn = null; }, opts.ms || 4500);
 }
+
+// Скопировать текст; если буфер обмена недоступен — показать текст в окне, чтобы скопировать вручную.
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast(t('copied')); return; } catch (e) {}
+  Sheet.open('copy', { text });
+}
+SHEETS.copy = function (d) {
+  return { title: h(t('copy_manual_title')), body: '<p class="muted small">' + h(t('copy_manual')) + '</p><textarea class="input" id="copy-text" rows="10" readonly>' + h(d.text) + '</textarea>', focus: 'copy-text' };
+};
 
 // ─── события ─────────────────────────────────────────────
 
@@ -474,39 +639,39 @@ const ACTS = {
   lang(el) {
     App.lang = el.dataset.v; LS.set('ss-lang', App.lang); render();
   },
-  'toast-action'() { const fn = App.toastFn; document.getElementById('toast').innerHTML = ''; if (fn) fn(); },
-  'save-api'() {
-    const v = (document.getElementById('api-url').value || '').trim();
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(v)) { toast(t('setup_bad'), { bad: true }); return; }
-    LS.set('ss-api', v); App.api = v; render();
+  'toast-action'() { const fn = App.toastFn; document.getElementById('toast').innerHTML = ''; App.toastFn = null; if (fn) fn(); },
+  pin(el) {
+    if (pinBusy || pinBuf.length >= PIN_LEN) return;
+    pinBuf += el.dataset.v; App.ui.pinMsg = '';
+    render();
+    if (pinBuf.length === PIN_LEN) doLogin();
   },
-  pin(el) { if (pinBuf.length < 8) pinBuf += el.dataset.v; App.ui.pinMsg = ''; render(); if (pinBuf.length >= 4) tryAutoLogin(); },
-  'pin-del'() { pinBuf = pinBuf.slice(0, -1); render(); },
-  'pin-ok'() { doLogin(); },
-  logout() { logout(false); },
-  'clear-failed'() { App.failed = []; LS.set('ss-failed', []); Sheet.refresh(); },
+  'pin-del'() { if (pinBusy) return; pinBuf = pinBuf.slice(0, -1); App.ui.pinMsg = ''; render(); },
+  logout() { logout(); },
+  'not-me'() { App.locked = false; endSession(); },
+  'clear-failed'() { App.failed = []; Q.saveFailed(); Sheet.refresh(); render(); },
+  'retry-failed'(el) {
+    const x = App.failed[Number(el.dataset.i)]; if (!x) return;
+    App.failed.splice(Number(el.dataset.i), 1); Q.saveFailed();
+    const op = Object.assign({}, x.op); delete op.id; delete op.tries;
+    enqueue(op);
+    Sheet.refresh();
+  },
 };
 const INPUTS = {};
 
-let autoTimer = 0;
-function tryAutoLogin() {
-  clearTimeout(autoTimer);
-  // 4–6 цифр: ждём чуть-чуть, вдруг человек вводит длинный PIN
-  autoTimer = setTimeout(doLogin, pinBuf.length >= 6 ? 50 : 900);
-}
 async function doLogin() {
-  clearTimeout(autoTimer);
-  if (pinBuf.length < 4) { App.ui.pinMsg = t('pin_short'); render(); return; }
+  if (pinBuf.length !== PIN_LEN || pinBusy) return;
   const pin = pinBuf;
-  App.ui.pinMsg = t('checking'); render();
+  pinBusy = true; App.ui.pinMsg = t('checking'); render();
   try {
     const j = await login(pin);
-    pinBuf = '';
-    if (!j.ok) App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : t('pin_wrong');
+    if (!j.ok) App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : j.err === 'bad_pin' ? t('pin_wrong') : errText(j.err);
     else App.ui.pinMsg = '';
   } catch (e) {
     App.ui.pinMsg = t('net_offline_login');
   }
+  pinBuf = ''; pinBusy = false;
   render();
 }
 
@@ -525,23 +690,26 @@ document.addEventListener('change', e => {
   if (el && INPUTS[el.dataset.change]) INPUTS[el.dataset.change](el, e);
 });
 document.addEventListener('keydown', e => {
-  if (!App.token && App.api && !Sheet.cur) {
+  if ((!App.token || App.locked) && App.api && !Sheet.cur && !document.querySelector('.overlay')) {
     if (/^\d$/.test(e.key)) { ACTS.pin({ dataset: { v: e.key } }); }
     else if (e.key === 'Backspace') ACTS['pin-del']();
-    else if (e.key === 'Enter') doLogin();
   }
-  if (e.key === 'Escape' && Sheet.cur) closeSheet();
+  if (e.key === 'Escape' && Sheet.cur && !document.querySelector('[role=alertdialog]')) closeSheet();
 });
+['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (App.token && !App.locked) markActive(); }, { passive: true }));
 
 // Окно «связь»: что не отправлено, что отклонено
 SHEETS.net = function () {
   const [, label] = netState();
   const q = App.queue, f = App.failed;
-  let body = '<p class="note' + (q.length ? ' warn' : ' ok') + '">' + h(label) + (App.lastOk ? '. ' + h(t('net_last', { when: whenLabel(App.lastOk) })) : '') + '</p>';
+  let body = '<p class="note' + (q.length ? ' warn' : ' ok') + '">' + h(label) + (App.lastOk ? '. ' + h(t('net_last', { when: agoLabel(App.lastOk) })) : '') + '</p>';
   body += '<p class="muted small">' + h(t('net_explain')) + '</p>';
-  if (q.length) body += '<h3>' + h(t('net_queue')) + '</h3><div class="list">' + q.map(op => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(op)) + '</div><div class="s">' + h(whenLabel(op.ts)) + '</div></div></div>').join('') + '</div>';
-  if (f.length) body += '<h3>' + h(t('net_failed')) + '</h3><div class="list">' + f.map(x => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(x.op)) + '</div><div class="s bad">' + h(t('err_' + x.err)) + '</div></div></div>').join('') + '</div>' +
+  if (q.length) body += '<h3>' + h(t('net_queue')) + '</h3><div class="list">' + q.map(op => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(op)) + '</div><div class="s">' + h(whenLabel(op.ts)) +
+    (op.tries > 2 ? ', ' + h(t('net_tries', { n: op.tries })) : '') + '</div></div></div>').join('') + '</div>';
+  if (f.length) body += '<h3>' + h(t('net_failed')) + '</h3><p class="muted small">' + h(t('net_failed_hint')) + '</p><div class="list">' + f.map((x, i) => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(x.op)) + '</div><div class="s">' + h(whenLabel(x.op.ts)) + '</div><div class="s bad">' + h(errText(x.err)) + '</div></div>' +
+    (/^(busy|server|unknown_op)$/.test(x.err) ? '<button class="btn small" data-act="retry-failed" data-i="' + i + '">' + h(t('retry')) + '</button>' : '') + '</div>').join('') + '</div>' +
     '<button class="btn link" data-act="clear-failed">' + h(t('clear_list')) + '</button>';
+  body += '<p class="muted small">' + h(t('version_line', { app: APP_VERSION, server: App.serverVersion || '—' })) + '</p>';
   body += '<div class="foot"><button class="btn primary block" data-act="retry">' + icon('refresh') + h(t('sync_now')) + '</button></div>';
   return { title: h(t('net_title')), body };
 };
@@ -554,27 +722,64 @@ function opLabel(op) {
     case 'cancel': return t('op_cancel');
     case 'return': return t('op_return');
     case 'intake': return t('op_intake', { name });
-    case 'cash': return t(op.kind === 'expense' ? 'op_expense' : 'op_handover', { sum: money(op.amount) });
+    case 'cash': return t(op.kind === 'expense' ? 'op_expense' : op.kind === 'count' ? 'op_cashcount' : op.kind === 'adjust' ? 'op_adjust' : 'op_handover', { sum: money(op.amount) });
     case 'demand': return t('op_demand', { name: name || op.note || '' });
     case 'count': return t('op_count', { name });
+    case 'person': return t('op_person', { name: op.person && op.person.name || '' });
     default: return t('op_other');
   }
 }
 
 // ─── запуск ──────────────────────────────────────────────
 
+let pollTimer = 0;
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  const ms = App.me ? POLL[App.me.role] || POLL.seller : POLL.seller;
+  pollTimer = setTimeout(() => {
+    if (document.visibilityState === 'visible' && App.token && !App.locked && navigator.onLine !== false) sync();
+    else if (App.token && App.queue.length && navigator.onLine !== false) sync(); // неотправленное — отправляем и в фоне
+    schedulePoll();
+  }, ms);
+}
+
 function start() {
   App.api = resolveApi();
+  // старая версия хранила одну общую очередь — переносим её владельцу текущего входа
+  const legacy = LS.get('ss-queue', null);
+  if (legacy) {
+    if (App.me && legacy.length) { const mine = LS.get(Q.key(App.me.id), []); LS.set(Q.key(App.me.id), mine.concat(legacy.map(op => Object.assign({ by: App.me.id }, op)))); }
+    LS.del('ss-queue'); LS.del('ss-failed');
+  }
+  Q.load();
+  if (App.server) App.serverKey = stateKey(App.server);
+  checkLock();
   recompute();
   render();
   if (App.token) {
     if (App.server && App.server.models) Photos.load(App.server.models).then(ch => { if (ch) render(); });
     sync();
   }
-  setInterval(() => {
-    if (document.visibilityState === 'visible' && App.token && navigator.onLine !== false) sync();
-  }, App.me && App.me.role === 'owner' ? 120000 : 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && App.token) sync(); });
+  schedulePoll();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    checkLock();
+    if (App.token) sync();
+  });
   window.addEventListener('online', () => { if (App.token) sync(); });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Другая вкладка вошла/вышла — подхватываем, чтобы не отправить чужое под своим входом.
+  window.addEventListener('storage', e => {
+    if (e.key === 'ss-token' && (e.newValue ? JSON.parse(e.newValue) : '') !== App.token) location.reload();
+  });
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      // новая версия приложения установилась — предложить обновить экран
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        if (w) w.addEventListener('statechange', () => { if (w.state === 'activated' && navigator.serviceWorker.controller) toast(t('update_ready'), { action: t('update_now'), fn: () => location.reload(), ms: 20000 }); });
+      });
+    }).catch(() => {});
+  }
 }
+
+document.addEventListener('DOMContentLoaded', start);

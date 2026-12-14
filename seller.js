@@ -67,13 +67,14 @@ const Seller = {
     html += '<h3>' + h(t('cash_title')) + '</h3><div class="card"><div class="l muted small">' + h(t('cash_now')) + '</div>' +
       '<div style="font-size:32px;font-weight:500" class="num' + (c.balance < 0 ? ' bad' : '') + '">' + money(c.balance) + '</div>' +
       '<p class="muted small" style="margin:4px 0 12px">' + h(t('cash_explain')) + '</p>' +
-      '<div class="btns"><button class="btn primary" data-act="handover-open">' + h(t('handover')) + '</button><button class="btn" data-act="expense-open">' + h(t('expense')) + '</button></div></div>';
+      (c.pendingExp ? '<p class="note small">' + h(t('exp_pending_note', { sum: money(c.pendingExp) })) + '</p>' : '') +
+      (c.lastCount ? '<p class="small ' + (c.lastCount.diff < 0 ? 'bad' : 'muted') + '" style="margin:0 0 12px">' + h(t('last_count_line', { when: whenLabel(c.lastCount.ts), res: c.lastCount.diff ? signedMoney(c.lastCount.diff) : t('count_match') })) + '</p>' : '') +
+      '<div class="btns"><button class="btn primary" data-act="handover-open">' + h(t('handover')) + '</button><button class="btn" data-act="expense-open">' + h(t('expense')) + '</button></div>' +
+      '<button class="btn block" data-act="cashcount-open" style="margin-top:8px">' + icon('count') + h(t('cash_count')) + '</button></div>';
     html += '<div class="row between"><h3>' + h(t('sales_today')) + '</h3><button class="btn small" data-act="return-open">' + icon('undo') + h(t('customer_return')) + '</button></div>';
     html += s.sales.length ? '<div class="list">' + s.sales.map(x => this.saleRow(x)).join('') + '</div>' : '<div class="card empty-box">' + h(t('no_sales_today')) + '</div>';
     if (c.list && c.list.length) {
-      html += '<h3>' + h(t('cash_moves')) + '</h3><div class="list">' + c.list.map(x => '<div class="item"><div class="grow"><div class="t">' + h(x.kind === 'expense' ? t('expense') + (x.note ? ': ' + x.note : '') : x.kind === 'handover' ? t('handed') : t('cash_adjust')) + '</div>' +
-        '<div class="s">' + h(whenLabel(x.ts)) + (x.how ? ', ' + h(t('how_' + x.how)) : '') + '</div></div><div class="r"><b class="num">' + money(x.amount) + '</b><br>' +
-        (x.pending ? '<span class="tag warn">' + h(t('not_sent')) + '</span>' : x.kind === 'handover' ? (x.confirmed ? '<span class="tag ok">' + h(t('received')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>') : '') + '</div></div>').join('') + '</div>';
+      html += '<h3>' + h(t('cash_moves')) + '</h3><div class="list">' + c.list.map(x => cashRow(x)).join('') + '</div>';
     }
     return html;
   },
@@ -138,6 +139,7 @@ const Seller = {
       (App.failed.length ? '<span class="tag bad">' + App.failed.length + '</span>' : '') + '</button>' +
       '<button class="item" data-act="install-open"><div class="grow"><div class="t">' + h(t('install_title')) + '</div><div class="s">' + h(t('install_sub')) + '</div></div></button>' +
       '<button class="item" data-act="logout"><div class="grow"><div class="t bad">' + h(t('logout')) + '</div></div></button></div>';
+    html += '<p class="muted small center">' + h(t('version_line', { app: APP_VERSION, server: App.serverVersion || '—' })) + '</p>';
     return html;
   },
 
@@ -160,7 +162,8 @@ const Seller = {
         if (op.pay === 'cash') { s.cash.sales += op.price; s.cash.balance += op.price; }
         my(op.price, 1);
       } else if (op.op === 'cancel') {
-        const x = s.sales.find(y => y.id === op.sale);
+        const sid = op.sale || (op.saleOp && ((App.refs || {})[op.saleOp] || 'q:' + op.saleOp));
+        const x = s.sales.find(y => y.id === sid);
         if (x && !x.status) {
           x.status = 'Отменена'; add(x.model, x.size, x.qty > 0 ? 1 : -1);
           if (x.pay === 'cash') s.cash.balance -= x.sum;
@@ -168,13 +171,14 @@ const Seller = {
         }
       } else if (op.op === 'return') {
         const x = s.sales.find(y => y.id === op.sale) || s.recent.find(y => y.id === op.sale);
-        if (x) {
+        if (x && !x.status) {
+          const price = op.price || x.price, pay = op.pay || x.pay;
           x.status = 'Возврат';
           add(x.model, x.size, 1);
-          s.sales.unshift({ id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price: op.price, sum: -op.price,
-            pay: op.pay, status: '', user: App.me.name, userId: App.me.id, pending: true });
-          if (op.pay === 'cash') s.cash.balance -= op.price;
-          my(-op.price, -1);
+          s.sales.unshift({ id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price, sum: -price,
+            pay, status: '', user: App.me.name, userId: App.me.id, pending: true });
+          if (pay === 'cash') { s.cash.sales -= price; s.cash.balance -= price; }
+          my(-price, -1);
         }
       } else if (op.op === 'intake') {
         let mid = op.model;
@@ -187,9 +191,13 @@ const Seller = {
         const m = s.models.find(x => x.id === mid);
         s.intakes.unshift({ id: 'q:' + op.id, ts: op.ts, user: App.me.name, model: mid, modelName: m ? title(m) : '', pairs: Object.values(op.sizes || {}).reduce((a, b) => a + Number(b), 0), pending: true });
       } else if (op.op === 'cash') {
-        s.cash.list.unshift({ id: 'q:' + op.id, ts: op.ts, kind: op.kind, amount: op.amount, how: op.how || '', note: op.note || '', user: App.me.name, pending: true });
-        if (op.kind === 'expense') s.cash.expenses += op.amount; else s.cash.handed += op.amount;
-        s.cash.balance -= op.amount;
+        const row = { id: 'q:' + op.id, ts: op.ts, kind: op.kind, amount: op.amount, how: op.how || '', note: op.note || '', user: App.me.name, pending: true, status: 'pending' };
+        if (op.kind === 'count') {
+          row.expected = s.cash.balance; row.diff = op.amount - s.cash.balance;
+          s.cash.lastCount = { ts: op.ts, expected: row.expected, actual: op.amount, diff: row.diff, user: App.me.name };
+        } else if (op.kind === 'expense') { s.cash.expenses += op.amount; s.cash.pendingExp = (s.cash.pendingExp || 0) + op.amount; s.cash.balance -= op.amount; }
+        else { s.cash.handed += op.amount; s.cash.balance -= op.amount; }
+        s.cash.list.unshift(row);
       } else if (op.op === 'count') {
         const st = s.stock[op.model] = s.stock[op.model] || {};
         Object.keys(op.actual || {}).forEach(k => { st[k] = Number(op.actual[k]) || 0; });
@@ -287,14 +295,45 @@ SHEETS.returnConfirm = function (d) {
   const x = findSale(d.id);
   if (!x) return { title: '', body: '<p>' + h(t('sale_gone')) + '</p>' };
   let body = '<p>' + h(t('return_text', { name: x.modelName, size: x.size })) + '</p>' +
-    '<div class="field-label">' + h(t('refund_sum')) + '</div><input class="input num" id="ret-price" inputmode="numeric" data-in="ret-price" value="' + (d.price || '') + '">' +
-    '<div class="field-label" style="margin-top:14px">' + h(t('refund_how')) + '</div><div class="seg">' +
-    '<button data-act="ret-pay" data-v="cash" aria-pressed="' + (d.pay === 'cash') + '">' + icon('cash') + h(t('pay_cash')) + '</button>' +
-    '<button data-act="ret-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button></div>' +
-    '<p class="muted small">' + h(t('return_note')) + '</p>' +
-    '<div class="foot"><button class="btn primary block" data-act="return-go">' + h(t('return_go')) + '</button></div>';
+    '<div class="card"><div class="kv"><span>' + h(t('sold_when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('refund_sum')) + '</span><b class="num">' + money(x.price) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('refund_how')) + '</span><b>' + h(t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi')) + '</b></div></div>' +
+    '<p class="muted small">' + h(x.pay === 'cash' ? t('return_note_cash') : t('return_note_kaspi')) + '</p>' +
+    '<div class="foot"><button class="btn primary block" data-act="return-go">' + h(t('return_go_sum', { sum: money(x.price) })) + '</button></div>';
   return { title: h(t('customer_return')), body };
 };
+
+// Пересчёт кассы: продавец считает наличные, разница записывается и видна владельцу.
+SHEETS.cashCount = function (d) {
+  const c = App.state.cash;
+  const amount = d.amount === '' ? null : Number(d.amount);
+  const diff = amount == null ? null : amount - c.balance;
+  let body = '<p class="muted">' + h(t('cash_count_text')) + '</p>' +
+    '<div class="card"><div class="kv"><span>' + h(t('cash_expected')) + '</span><b class="num">' + money(c.balance) + '</b></div></div>' +
+    '<label class="field"><span>' + h(t('cash_actual')) + '</span><input class="input num" id="cc-amount" inputmode="numeric" data-in="cc-amount" value="' + h(d.amount) + '" autocomplete="off"></label>' +
+    '<div id="cc-diff">' + cashCountDiff(diff) + '</div>' +
+    '<div class="foot"><button class="btn primary block" data-act="cashcount-go" id="cc-go"' + (amount == null ? ' disabled' : '') + '>' + h(t('save')) + '</button></div>';
+  return { title: h(t('cash_count')), body, focus: 'cc-amount' };
+};
+function cashCountDiff(diff) {
+  if (diff == null) return '';
+  if (!diff) return '<p class="note ok">' + h(t('count_match_long')) + '</p>';
+  return '<p class="note ' + (diff < 0 ? 'bad' : 'warn') + '">' + h(diff < 0 ? t('count_short', { sum: money(-diff) }) : t('count_over', { sum: money(diff) })) + '</p>';
+}
+
+function cashRow(x) {
+  let title, tag = '';
+  if (x.kind === 'expense') title = t('expense') + (x.note ? ': ' + x.note : '');
+  else if (x.kind === 'handover') title = t('handed');
+  else if (x.kind === 'count') title = t('cash_count_done');
+  else title = t('cash_adjust') + (x.note ? ': ' + x.note : '');
+  if (x.pending) tag = '<span class="tag warn">' + h(t('not_sent')) + '</span>';
+  else if (x.kind === 'handover') tag = x.confirmed ? '<span class="tag ok">' + h(t('received')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>';
+  else if (x.kind === 'expense') tag = x.status === 'ok' ? '<span class="tag ok">' + h(t('approved')) + '</span>' : x.status === 'rejected' ? '<span class="tag bad">' + h(t('rejected')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>';
+  else if (x.kind === 'count') tag = x.diff ? '<span class="tag ' + (x.diff < 0 ? 'bad' : 'warn') + '">' + h(signedMoney(x.diff)) + '</span>' : '<span class="tag ok">' + h(t('count_match')) + '</span>';
+  return '<div class="item"><div class="grow"><div class="t">' + h(title) + '</div>' +
+    '<div class="s">' + h(whenLabel(x.ts)) + (x.how ? ', ' + h(t('how_' + x.how)) : '') + '</div></div><div class="r"><b class="num">' + money(x.amount) + '</b><br>' + tag + '</div></div>';
+}
 
 SHEETS.cashOp = function (d) {
   const s = App.state;
@@ -350,7 +389,7 @@ SHEETS.intake = function (d) {
     body += '<div class="row" style="align-items:flex-end"><label class="field grow"><span>' + h(t('size_from')) + '</span><input class="input num" id="nm-from" inputmode="decimal" data-in="nm-range" data-k="sizeFrom" value="' + h(nm.sizeFrom || '') + '"></label>' +
       '<label class="field grow"><span>' + h(t('size_to')) + '</span><input class="input num" id="nm-to" inputmode="decimal" data-in="nm-range" data-k="sizeTo" value="' + h(nm.sizeTo || '') + '"></label></div>';
     body += '<label class="field"><span>' + h(t('sale_price_label')) + '</span><input class="input num" id="nm-price" inputmode="numeric" data-in="nm" data-k="price" value="' + h(nm.price || '') + '" placeholder="7000"></label>';
-    if (isOwner || CFG.sellerSeesCost) body += '<label class="field"><span>' + h(t('cost_label')) + '</span><input class="input num" id="nm-cost" inputmode="numeric" data-in="nm" data-k="cost" value="' + h(nm.cost || '') + '"></label>';
+    if (isOwner) body += '<label class="field"><span>' + h(t('cost_label')) + '</span><input class="input num" id="nm-cost" inputmode="numeric" data-in="nm" data-k="cost" value="' + h(nm.cost || '') + '"></label>';
   }
   const sizes = intakeSizes(d, m);
   body += '<div class="field-label" style="margin-top:6px">' + h(t('in_one_box')) + '</div>';
@@ -362,6 +401,8 @@ SHEETS.intake = function (d) {
     }).join('') + '</div>';
     body += '<div class="row wrap-row" style="margin:10px 0 0"><button class="btn small" data-act="pat-all" data-v="1">' + h(t('one_each')) + '</button><button class="btn small" data-act="pat-all" data-v="0">' + h(t('clear')) + '</button>' +
       '<button class="btn small" data-act="pat-extra">' + h(t('add_size')) + '</button></div>';
+    if (d.extraOpen) body += '<div class="row" style="margin-top:8px;align-items:flex-end"><label class="field grow" style="margin:0"><span>' + h(t('add_size_prompt')) + '</span>' +
+      '<input class="input" id="extra-size" data-in="extra-size" value="' + h(d.extraVal || '') + '" maxlength="6" autocomplete="off"></label><button class="btn" data-act="pat-extra-add">' + h(t('add')) + '</button></div>';
   } else {
     body += '<p class="note">' + h(t('enter_range_first')) + '</p>';
   }
@@ -430,16 +471,24 @@ Object.assign(ACTS, {
   'return-open'() { Sheet.open('returns', { q: '' }); },
   'return-pick'(el) {
     const x = findSale(el.dataset.id); if (!x) return;
-    Sheet.open('returnConfirm', { id: x.id, price: x.price, pay: x.pay });
+    Sheet.open('returnConfirm', { id: x.id });
   },
-  'ret-pay'(el) { Sheet.cur.data.pay = el.dataset.v; Sheet.refresh(); },
   'return-go'() {
-    const d = Sheet.cur.data;
-    const price = Math.round(Number(d.price) || 0);
-    if (!(price > 0)) { toast(t('enter_price'), { bad: true }); return; }
-    enqueue({ op: 'return', sale: d.id, price, pay: d.pay });
+    const x = findSale(Sheet.cur.data.id); if (!x) return;
+    enqueue({ op: 'return', sale: x.id });
     closeSheet();
-    toast(t('return_done'));
+    toast(t('return_done_sum', { sum: money(x.price), how: t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
+  },
+  'cashcount-open'() { Sheet.open('cashCount', { amount: '' }); },
+  async 'cashcount-go'() {
+    const d = Sheet.cur.data;
+    if (d.amount === '') return;
+    const amount = Math.round(Number(d.amount) || 0);
+    const diff = amount - App.state.cash.balance;
+    if (diff && !(await ask(diff < 0 ? t('count_short_confirm', { sum: money(-diff) }) : t('count_over_confirm', { sum: money(diff) }), t('save')))) return;
+    enqueue({ op: 'cash', kind: 'count', amount });
+    closeSheet();
+    toast(diff ? t('count_saved_diff', { sum: signedMoney(diff) }) : t('count_match_long'), App.state.cash.balance > 0 ? { action: t('handover'), fn: () => ACTS['handover-open'](), ms: 8000 } : {});
   },
   'handover-open'() { Sheet.open('cashOp', { kind: 'handover', amount: Math.max(0, App.state.cash.balance), how: 'kaspi', note: '' }); },
   'expense-open'() { Sheet.open('cashOp', { kind: 'expense', amount: '', note: '' }); },
@@ -495,12 +544,12 @@ Object.assign(ACTS, {
     if (v) sizes.forEach(z => { d.pattern[z] = v; });
     Sheet.refresh();
   },
-  async 'pat-extra'() {
-    const v = prompt(t('add_size_prompt'));
-    if (v == null) return;
-    const z = String(v).trim().replace(',', '.');
-    if (!z || z.length > 6) return;
-    const d = Sheet.cur.data; d.extra = (d.extra || []).concat([z]); d.pattern[z] = d.pattern[z] || 1;
+  'pat-extra'() { Sheet.cur.data.extraOpen = true; Sheet.refresh(); const el = document.getElementById('extra-size'); if (el) el.focus(); },
+  'pat-extra-add'() {
+    const d = Sheet.cur.data;
+    const z = String(d.extraVal || '').trim().replace(',', '.').toUpperCase();
+    if (!/^[0-9A-ZА-ЯЁ\-\/.]{1,6}$/.test(z)) { toast(t('bad_size'), { bad: true }); return; }
+    d.extra = (d.extra || []).concat([z]); d.pattern[z] = d.pattern[z] || 1; d.extraOpen = false; d.extraVal = '';
     Sheet.refresh();
   },
   boxes(el) { const d = Sheet.cur.data; d.boxes = Math.max(1, Math.min(99, (Number(d.boxes) || 1) + Number(el.dataset.d))); Sheet.refresh(); },
@@ -546,7 +595,13 @@ Object.assign(INPUTS, {
     document.getElementById('price-warn').innerHTML = m ? priceWarn(m, d.price) : '';
     document.getElementById('sale-go').outerHTML = saleButton(d);
   },
-  'ret-price'(el) { Sheet.cur.data.price = Number(el.value.replace(/\D/g, '')) || 0; },
+  'cc-amount'(el) {
+    const d = Sheet.cur.data; const v = el.value.replace(/\D/g, ''); d.amount = v === '' ? '' : Number(v);
+    const c = App.state.cash;
+    document.getElementById('cc-diff').innerHTML = cashCountDiff(d.amount === '' ? null : d.amount - c.balance);
+    document.getElementById('cc-go').disabled = d.amount === '';
+  },
+  'extra-size'(el) { Sheet.cur.data.extraVal = el.value; },
   'cash-amount'(el) {
     const d = Sheet.cur.data; d.amount = Number(el.value.replace(/\D/g, '')) || 0;
     const b = document.querySelector('[data-act="cash-go"]');
@@ -582,22 +637,16 @@ Object.assign(INPUTS, {
   'intake-spot'(el) { Sheet.cur.data.spot = el.value; },
 });
 
+// Отмена продажи. Ещё не ушла — просто убираем с телефона. Уже в пути или записана —
+// отправляем отмену; сервер найдёт продажу по номеру документа или по id операции.
 function cancelSaleOp(op) {
-  const i = App.queue.findIndex(q => q.id === op.id);
-  if (i >= 0) {
-    App.queue.splice(i, 1); LS.set('ss-queue', App.queue); recompute(); render(); toast(t('cancelled_done'));
-    return;
-  }
-  const ref = (App.refs || {})[op.id];
-  if (ref) { enqueue({ op: 'cancel', sale: ref }); toast(t('cancelled_done')); }
+  if (unqueue(op.id)) { toast(t('cancelled_done')); return; }
+  const ref = App.refs[op.id];
+  enqueue(ref ? { op: 'cancel', sale: ref } : { op: 'cancel', saleOp: op.id });
+  toast(t('cancelled_done'));
 }
 function cancelSale(x) {
-  if (x.pending) {
-    const opId = x.id.slice(2);
-    const i = App.queue.findIndex(q => q.id === opId);
-    if (i >= 0) { App.queue.splice(i, 1); LS.set('ss-queue', App.queue); recompute(); render(); toast(t('cancelled_done')); }
-    return;
-  }
+  if (x.pending) { cancelSaleOp({ id: x.id.slice(2) }); return; }
   enqueue({ op: 'cancel', sale: x.id });
   toast(t('cancelled_done'));
 }

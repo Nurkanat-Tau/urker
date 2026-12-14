@@ -1,7 +1,7 @@
-# Ürker
+# Учёт обуви
 
-Pre-order site for Ürker Executive — LED smart notebook with wireless charging and personal engraving. Kazakh / Russian.
+Приложение для двух обувных точек: продажи, приход коробками по ростовке, остатки по размерам, деньги продавцов, зарплата. Работает в браузере телефона, в том числе без интернета.
 
-Static HTML/CSS/JS, no build step. Texts: `content.js`. Settings: `config.js`.
+Данные хранятся в Google Таблице владельца (сервер — Google Apps Script). В этом репозитории только само приложение, без данных.
 
-Live: https://urkerstore.kz/
+Сайт: https://urkerstore.kz/

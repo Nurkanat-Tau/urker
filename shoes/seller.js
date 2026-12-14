@@ -1,0 +1,603 @@
+// Экран продавца: продажа, сегодня (касса), приход, «я».
+'use strict';
+
+const Seller = {
+  render() {
+    const s = App.state, me = App.me;
+    const spot = (s.spots || []).find(x => x.id === s.spot) || { name: '' };
+    if (!App.tab || !['sell', 'today', 'intake', 'me'].includes(App.tab)) App.tab = 'sell';
+    const body = { sell: this.sellTab, today: this.todayTab, intake: this.intakeTab, me: this.meTab }[App.tab].call(this, s);
+    const tabs = [['sell', 'tag', t('tab_sell')], ['today', 'today', t('tab_today')], ['intake', 'box', t('tab_intake')], ['me', 'user', t('tab_me')]];
+    return '<div class="screen"><header class="top"><h1>' + h(spot.name || t('no_spot')) + '<small>' + h(me.name) + '</small></h1>' + netHtml() + '</header>' +
+      '<main class="wrap">' + body + '</main>' +
+      '<nav class="tabbar">' + tabs.map(([id, ic, label]) => '<button data-act="tab" data-v="' + id + '"' + (App.tab === id ? ' aria-current="page"' : '') + '>' + icon(ic) + '<span>' + h(label) + '</span>' +
+        (id === 'me' && App.failed.length ? '<span class="badge">' + App.failed.length + '</span>' : '') + '</button>').join('') + '</nav></div>';
+  },
+
+  // ── Продажа ──────────────────────────────────────────
+  sellTab(s) {
+    if (!s.spot) return '<div class="empty-box">' + h(t('no_spot_text')) + '</div>';
+    const q = App.ui.q || '';
+    return '<div class="search" style="margin:4px 0 8px">' + icon('search') +
+      '<input class="input" id="q" type="search" data-in="q" placeholder="' + h(t('search_model')) + '" value="' + h(q) + '" autocomplete="off"></div>' +
+      '<div class="row between" style="margin:0 0 10px"><span class="muted small" id="q-count"></span>' +
+      '<button class="btn link small" data-act="demand-open">' + h(t('asked_missing')) + '</button></div>' +
+      '<div id="grid">' + this.grid(s, q) + '</div>';
+  },
+
+  grid(s, q) {
+    const list = this.filterModels(s, q);
+    if (!s.models.length) return '<div class="card empty-box"><p>' + h(t('no_models')) + '</p><button class="btn primary" data-act="tab" data-v="intake">' + icon('box') + h(t('go_intake')) + '</button></div>';
+    if (!list.length) return '<div class="empty-box">' + h(t('nothing_found')) + '</div>';
+    return '<div class="models">' + list.map(m => {
+      const n = this.total(s, m.id);
+      return '<button class="model' + (n > 0 ? '' : ' empty') + '" data-act="sell-open" data-id="' + h(m.id) + '">' + Photos.html(m) +
+        '<span class="meta"><span class="name">' + h(m.name) + '</span><span class="sub">' + h(m.color || ' ') + '</span>' +
+        '<span class="line"><span class="price">' + (m.price ? money(m.price) : '—') + '</span>' +
+        '<span class="tag ' + (n > 0 ? '' : 'warn') + '">' + (n > 0 ? h(pairs(n)) : h(t('none'))) + '</span></span></span></button>';
+    }).join('') + '</div>';
+  },
+
+  filterModels(s, q) {
+    q = (q || '').trim().toLowerCase();
+    return s.models.filter(m => !q || (m.name + ' ' + m.color + ' ' + m.id).toLowerCase().includes(q))
+      .sort((a, b) => (this.total(s, b.id) > 0) - (this.total(s, a.id) > 0) || (b.sold14 || 0) - (a.sold14 || 0) || a.name.localeCompare(b.name));
+  },
+
+  total(s, id) { const st = s.stock[id] || {}; return Object.values(st).reduce((a, b) => a + Math.max(0, b), 0); },
+
+  sizesOf(s, m) {
+    const set = new Set(Object.keys(s.stock[m.id] || {}));
+    sizesBetween(m.sizeFrom, m.sizeTo).forEach(x => set.add(x));
+    Object.keys(m.pattern || {}).forEach(x => set.add(x));
+    return Array.from(set).sort(sizeSort);
+  },
+
+  // ── Сегодня ──────────────────────────────────────────
+  todayTab(s) {
+    const live = s.sales.filter(x => !/^Отмен/.test(x.status));
+    let pairsN = 0, sum = 0, cash = 0, kaspi = 0;
+    live.forEach(x => { pairsN += x.qty; sum += x.sum; if (x.pay === 'cash') cash += x.sum; else kaspi += x.sum; });
+    const c = s.cash;
+    let html = '<h2>' + h(t('today')) + ', ' + h(dateLabel(today())) + '</h2>' +
+      '<div class="stats"><div class="stat"><div class="l">' + h(t('sold')) + '</div><div class="v">' + h(pairs(pairsN)) + '</div></div>' +
+      '<div class="stat"><div class="l">' + h(t('sum')) + '</div><div class="v">' + money(sum) + '</div></div>' +
+      '<div class="stat"><div class="l">' + h(t('pay_cash')) + '</div><div class="v">' + money(cash) + '</div></div>' +
+      '<div class="stat"><div class="l">' + h(t('pay_kaspi')) + '</div><div class="v">' + money(kaspi) + '</div></div></div>';
+    html += '<h3>' + h(t('cash_title')) + '</h3><div class="card"><div class="l muted small">' + h(t('cash_now')) + '</div>' +
+      '<div style="font-size:32px;font-weight:500" class="num' + (c.balance < 0 ? ' bad' : '') + '">' + money(c.balance) + '</div>' +
+      '<p class="muted small" style="margin:4px 0 12px">' + h(t('cash_explain')) + '</p>' +
+      '<div class="btns"><button class="btn primary" data-act="handover-open">' + h(t('handover')) + '</button><button class="btn" data-act="expense-open">' + h(t('expense')) + '</button></div></div>';
+    html += '<div class="row between"><h3>' + h(t('sales_today')) + '</h3><button class="btn small" data-act="return-open">' + icon('undo') + h(t('customer_return')) + '</button></div>';
+    html += s.sales.length ? '<div class="list">' + s.sales.map(x => this.saleRow(x)).join('') + '</div>' : '<div class="card empty-box">' + h(t('no_sales_today')) + '</div>';
+    if (c.list && c.list.length) {
+      html += '<h3>' + h(t('cash_moves')) + '</h3><div class="list">' + c.list.map(x => '<div class="item"><div class="grow"><div class="t">' + h(x.kind === 'expense' ? t('expense') + (x.note ? ': ' + x.note : '') : x.kind === 'handover' ? t('handed') : t('cash_adjust')) + '</div>' +
+        '<div class="s">' + h(whenLabel(x.ts)) + (x.how ? ', ' + h(t('how_' + x.how)) : '') + '</div></div><div class="r"><b class="num">' + money(x.amount) + '</b><br>' +
+        (x.pending ? '<span class="tag warn">' + h(t('not_sent')) + '</span>' : x.kind === 'handover' ? (x.confirmed ? '<span class="tag ok">' + h(t('received')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>') : '') + '</div></div>').join('') + '</div>';
+    }
+    return html;
+  },
+
+  saleRow(x) {
+    const cancelled = /^Отмен/.test(x.status);
+    const ret = x.qty < 0;
+    let tag = '';
+    if (x.pending) tag = '<span class="tag warn">' + h(t('not_sent')) + '</span>';
+    else if (cancelled) tag = '<span class="tag">' + h(t('cancelled')) + '</span>';
+    else if (/^Возврат/.test(x.status)) tag = '<span class="tag warn">' + h(t('returned')) + '</span>';
+    else if (ret) tag = '<span class="tag warn">' + h(t('return_word')) + '</span>';
+    return '<button class="item' + (cancelled ? ' cancelled' : '') + '" data-act="sale-open" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
+      '<div class="s">' + h(timeOf(x.ts)) + ', ' + h(t('pay_' + x.pay)) + (x.user && x.userId !== App.me.id ? ', ' + h(x.user) : '') + '</div></div>' +
+      '<div class="r"><b class="num">' + money(x.sum) + '</b><br>' + tag + '</div></button>';
+  },
+
+  // ── Приход ───────────────────────────────────────────
+  intakeTab(s) {
+    const q = App.ui.iq || '';
+    let html = '<h2>' + h(t('intake_title')) + '</h2>' +
+      '<button class="btn primary block" data-act="intake-new">' + icon('plus') + h(t('new_model')) + '</button>' +
+      '<p class="muted small">' + h(t('intake_first_hint')) + '</p>';
+    if (s.models.length) {
+      html += '<h3>' + h(t('intake_existing')) + '</h3><div class="search" style="margin-bottom:10px">' + icon('search') +
+        '<input class="input" id="iq" type="search" data-in="iq" placeholder="' + h(t('search_model')) + '" value="' + h(q) + '" autocomplete="off"></div>' +
+        '<div id="igrid">' + this.intakeList(s, q) + '</div>';
+    }
+    if (s.intakes && s.intakes.length) {
+      html += '<h3>' + h(t('intake_recent')) + '</h3><div class="list">' + s.intakes.map(p => '<div class="item"><div class="grow"><div class="t">' + h(p.modelName) + '</div>' +
+        '<div class="s">' + h(whenLabel(p.ts)) + ', ' + h(p.user) + '</div></div><div class="r"><b>' + h(pairs(p.pairs)) + '</b><br>' +
+        (p.pending ? '<span class="tag warn">' + h(t('not_sent')) + '</span>' : p.checked ? '<span class="tag ok">' + h(t('checked')) + '</span>' : '<span class="tag">' + h(t('not_checked')) + '</span>') + '</div></div>').join('') + '</div>';
+    }
+    return html;
+  },
+
+  intakeList(s, q) {
+    const list = this.filterModels(s, q).slice(0, 60);
+    if (!list.length) return '<div class="empty-box">' + h(t('nothing_found')) + '</div>';
+    return '<div class="list">' + list.map(m => '<button class="item" data-act="intake-existing" data-id="' + h(m.id) + '">' + Photos.html(m, 'thumb') +
+      '<div class="grow"><div class="t">' + h(m.name) + '</div><div class="s">' + h(m.color) + (m.sizeFrom ? ', ' + h(m.sizeFrom + '–' + m.sizeTo) : '') + '</div></div>' +
+      '<div class="r muted">' + h(pairs(this.total(s, m.id))) + '</div></button>').join('') + '</div>';
+  },
+
+  // ── Я ────────────────────────────────────────────────
+  meTab(s) {
+    const my = s.my || {};
+    const bonus = Math.round((my.monthSum || 0) * (my.percent || 0) / 100);
+    let html = '<h2>' + h(App.me.name) + '</h2><div class="stats">' +
+      '<div class="stat"><div class="l">' + h(t('today')) + '</div><div class="v">' + money(my.todaySum) + '</div><div class="d">' + h(pairs(my.todayPairs || 0)) + '</div></div>' +
+      '<div class="stat"><div class="l">' + h(t('this_month')) + '</div><div class="v">' + money(my.monthSum) + '</div><div class="d">' + h(pairs(my.monthPairs || 0)) + '</div></div></div>';
+    if (my.percent || my.base) {
+      html += '<h3>' + h(t('salary_month')) + '</h3><div class="card">' +
+        (my.base ? '<div class="kv"><span>' + h(t('base_salary')) + '</span><b class="num">' + money(my.base) + '</b></div>' : '') +
+        (my.percent ? '<div class="kv"><span>' + h(t('bonus_line', { p: my.percent, sum: money(my.monthSum) })) + '</span><b class="num">' + money(bonus) + '</b></div>' : '') +
+        '<div class="kv total"><span>' + h(t('salary_total')) + '</span><b class="num">' + money((my.base || 0) + bonus) + '</b></div>' +
+        '<p class="muted small" style="margin:8px 0 0">' + h(t('salary_note')) + '</p></div>';
+    }
+    html += '<h3>' + h(t('language')) + '</h3>' + langSwitch();
+    html += '<h3>' + h(t('settings')) + '</h3><div class="list">' +
+      '<button class="item" data-act="net"><div class="grow"><div class="t">' + h(t('net_title')) + '</div><div class="s">' + h(netState()[1]) + '</div></div>' +
+      (App.failed.length ? '<span class="tag bad">' + App.failed.length + '</span>' : '') + '</button>' +
+      '<button class="item" data-act="install-open"><div class="grow"><div class="t">' + h(t('install_title')) + '</div><div class="s">' + h(t('install_sub')) + '</div></div></button>' +
+      '<button class="item" data-act="logout"><div class="grow"><div class="t bad">' + h(t('logout')) + '</div></div></button></div>';
+    return html;
+  },
+
+  // ── операции с телефона, пока они в очереди ─────────
+  applyPending(s, queue) {
+    if (!s || !s.models) return s;
+    s.stock = s.stock || {}; s.sales = s.sales || []; s.recent = s.recent || []; s.intakes = s.intakes || [];
+    s.cash = s.cash || { sales: 0, expenses: 0, handed: 0, adjust: 0, balance: 0, list: [] };
+    s.cash.list = s.cash.list || [];
+    s.my = s.my || {};
+    const add = (m, size, q) => { const x = s.stock[m] = s.stock[m] || {}; x[size] = (x[size] || 0) + q; };
+    const my = (sum, n) => { s.my.todaySum = (s.my.todaySum || 0) + sum; s.my.monthSum = (s.my.monthSum || 0) + sum; s.my.todayPairs = (s.my.todayPairs || 0) + n; s.my.monthPairs = (s.my.monthPairs || 0) + n; };
+    const title = m => m.name + (m.color ? ' (' + m.color + ')' : '');
+    for (const op of queue) {
+      if (op.op === 'sale') {
+        const m = s.models.find(x => x.id === op.model);
+        add(op.model, String(op.size), -1);
+        s.sales.unshift({ id: 'q:' + op.id, ts: op.ts, model: op.model, modelName: m ? title(m) : '', size: String(op.size), qty: 1, price: op.price, sum: op.price,
+          pay: op.pay, status: '', user: App.me.name, userId: App.me.id, pending: true });
+        if (op.pay === 'cash') { s.cash.sales += op.price; s.cash.balance += op.price; }
+        my(op.price, 1);
+      } else if (op.op === 'cancel') {
+        const x = s.sales.find(y => y.id === op.sale);
+        if (x && !x.status) {
+          x.status = 'Отменена'; add(x.model, x.size, x.qty > 0 ? 1 : -1);
+          if (x.pay === 'cash') s.cash.balance -= x.sum;
+          if (x.userId === App.me.id) my(-x.sum, -x.qty);
+        }
+      } else if (op.op === 'return') {
+        const x = s.sales.find(y => y.id === op.sale) || s.recent.find(y => y.id === op.sale);
+        if (x) {
+          x.status = 'Возврат';
+          add(x.model, x.size, 1);
+          s.sales.unshift({ id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price: op.price, sum: -op.price,
+            pay: op.pay, status: '', user: App.me.name, userId: App.me.id, pending: true });
+          if (op.pay === 'cash') s.cash.balance -= op.price;
+          my(-op.price, -1);
+        }
+      } else if (op.op === 'intake') {
+        let mid = op.model;
+        if (op.newModel) {
+          mid = op.tempId;
+          if (!s.models.find(x => x.id === mid)) s.models.unshift({ id: mid, spot: s.spot, name: op.newModel.name, color: op.newModel.color || '', sizeFrom: String(op.newModel.sizeFrom || ''),
+            sizeTo: String(op.newModel.sizeTo || ''), price: Number(op.newModel.price) || 0, minPrice: 0, pattern: op.pattern || {}, photo: 0, sold14: 0, pending: true });
+        }
+        Object.keys(op.sizes || {}).forEach(k => add(mid, String(k), Number(op.sizes[k]) || 0));
+        const m = s.models.find(x => x.id === mid);
+        s.intakes.unshift({ id: 'q:' + op.id, ts: op.ts, user: App.me.name, model: mid, modelName: m ? title(m) : '', pairs: Object.values(op.sizes || {}).reduce((a, b) => a + Number(b), 0), pending: true });
+      } else if (op.op === 'cash') {
+        s.cash.list.unshift({ id: 'q:' + op.id, ts: op.ts, kind: op.kind, amount: op.amount, how: op.how || '', note: op.note || '', user: App.me.name, pending: true });
+        if (op.kind === 'expense') s.cash.expenses += op.amount; else s.cash.handed += op.amount;
+        s.cash.balance -= op.amount;
+      } else if (op.op === 'count') {
+        const st = s.stock[op.model] = s.stock[op.model] || {};
+        Object.keys(op.actual || {}).forEach(k => { st[k] = Number(op.actual[k]) || 0; });
+      }
+    }
+    return s;
+  },
+};
+
+// ─── окна продавца ───────────────────────────────────────
+
+function findModel(id) { return App.state && App.state.models.find(m => m.id === id); }
+function findSale(id) { const s = App.state; return s && (s.sales.find(x => x.id === id) || (s.recent || []).find(x => x.id === id)); }
+
+SHEETS.sale = function (d) {
+  const s = App.state, m = findModel(d.model);
+  if (!m) return { title: '', body: '<p>' + h(t('model_gone')) + '</p>' };
+  const stock = s.stock[m.id] || {};
+  const sizes = Seller.sizesOf(s, m);
+  const price = d.price;
+  let body = '<div class="row" style="margin-bottom:14px">' + Photos.html(m, 'thumb big') + '<div class="grow"><div style="font-weight:500">' + h(m.color || '') + '</div>' +
+    '<div class="muted small">' + h(t('rec_price')) + ': ' + (m.price ? money(m.price) : '—') + (m.minPrice ? '<br>' + h(t('min_price')) + ': ' + money(m.minPrice) : '') + '</div></div></div>';
+  body += '<div class="field-label">' + h(t('size')) + '</div><div class="sizes" role="group" aria-label="' + h(t('size')) + '">' + (sizes.length ? sizes.map(z => {
+    const q = stock[z] || 0;
+    return '<button class="size' + (q <= 0 ? ' zero' : '') + (q < 0 ? ' neg' : '') + '" data-act="pick-size" data-v="' + h(z) + '" aria-pressed="' + (d.size === z) + '"><b>' + h(z) + '</b><i>' + (q > 0 ? h(t('pcs', { n: q })) : h(t('none'))) + '</i></button>';
+  }).join('') : '<p class="muted">' + h(t('no_sizes')) + '</p>') + '</div>';
+  if (d.size && (stock[d.size] || 0) <= 0) {
+    body += '<div class="note warn" style="margin-top:10px">' + h(t('size_zero', { size: d.size })) +
+      ' <button class="btn link small" data-act="demand-from-sale">' + h(t('record_demand')) + '</button></div>';
+  }
+  body += '<div class="field-label" style="margin-top:16px">' + h(t('sold_for')) + '</div><div class="stepper">' +
+    '<button data-act="price-step" data-v="-100" aria-label="−100">−</button>' +
+    '<input class="input num" id="sale-price" inputmode="numeric" data-in="sale-price" value="' + (price || '') + '" aria-label="' + h(t('sold_for')) + '">' +
+    '<button data-act="price-step" data-v="100" aria-label="+100">+</button></div>';
+  body += '<div id="price-warn">' + priceWarn(m, price) + '</div>';
+  body += '<div class="field-label" style="margin-top:16px">' + h(t('payment')) + '</div><div class="seg">' +
+    '<button data-act="pick-pay" data-v="cash" aria-pressed="' + (d.pay === 'cash') + '">' + icon('cash') + h(t('pay_cash')) + '</button>' +
+    '<button data-act="pick-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button></div>';
+  body += '<div class="foot">' + saleButton(d) + '</div>';
+  return { title: h(m.name), body };
+};
+
+function priceWarn(m, price) {
+  if (!price) return '';
+  if (m.minPrice && price < m.minPrice) return '<div class="note warn" style="margin-top:8px">' + h(t('below_min', { min: money(m.minPrice) })) + '</div>';
+  if (m.price && Math.abs(price - m.price) >= m.price * 0.3) return '<div class="note warn" style="margin-top:8px">' + h(t('price_far', { rec: money(m.price) })) + '</div>';
+  return '';
+}
+function saleButton(d) {
+  const ready = d.size && d.pay && d.price > 0;
+  return '<button class="btn primary block" id="sale-go" data-act="sale-go"' + (ready ? '' : ' disabled') + '>' +
+    h(ready ? t('sell_for', { sum: money(d.price) }) : !d.size ? t('pick_size') : !d.pay ? t('pick_pay') : t('enter_price')) + '</button>';
+}
+
+SHEETS.saleInfo = function (d) {
+  const x = findSale(d.id);
+  if (!x) return { title: '', body: '<p>' + h(t('sale_gone')) + '</p>' };
+  const cancelled = /^Отмен/.test(x.status);
+  const mine = x.userId === App.me.id;
+  const fresh = Date.now() - x.ts < (App.state.undoMin || 15) * 60000;
+  let body = '<div class="card"><div class="kv"><span>' + h(t('when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('size')) + '</span><b>' + h(x.size) + '</b></div>' +
+    '<div class="kv"><span>' + h(x.qty < 0 ? t('refunded') : t('price')) + '</span><b class="num">' + money(Math.abs(x.sum)) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('payment')) + '</span><b>' + h(t('pay_' + x.pay)) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('seller')) + '</span><b>' + h(x.user) + '</b></div>' +
+    (x.status ? '<div class="kv"><span>' + h(t('status')) + '</span><b>' + h(/^Отмен/.test(x.status) ? t('cancelled') : t('returned')) + '</b></div>' : '') + '</div>';
+  if (!cancelled && !/^Возврат/.test(x.status)) {
+    if (x.pending || (mine && fresh)) {
+      body += '<div class="foot"><button class="btn danger block" data-act="sale-cancel" data-id="' + h(x.id) + '">' + h(t('cancel_sale')) + '</button>' +
+        '<p class="muted small">' + h(t('cancel_hint')) + '</p></div>';
+    } else {
+      body += '<p class="note" style="margin-top:12px">' + h(t('cancel_owner_only', { n: App.state.undoMin || 15 })) + '</p>';
+      if (x.qty > 0) body += '<div class="foot"><button class="btn block" data-act="return-pick" data-id="' + h(x.id) + '">' + icon('undo') + h(t('customer_return')) + '</button></div>';
+    }
+  }
+  return { title: h(x.modelName), body };
+};
+
+SHEETS.returns = function (d) {
+  const s = App.state;
+  const q = (d.q || '').toLowerCase();
+  const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat(s.recent || [])
+    .filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
+  let body = '<p class="muted">' + h(t('return_pick')) + '</p><div class="search" style="margin-bottom:10px">' + icon('search') +
+    '<input class="input" id="rq" type="search" data-in="rq" value="' + h(d.q || '') + '" placeholder="' + h(t('search_model')) + '"></div><div id="rlist">' + returnList(list) + '</div>';
+  return { title: h(t('customer_return')), body };
+};
+function returnList(list) {
+  if (!list.length) return '<div class="empty-box">' + h(t('return_none')) + '</div>';
+  return '<div class="list">' + list.slice(0, 80).map(x => '<button class="item" data-act="return-pick" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
+    '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(t('pay_' + x.pay)) + '</div></div><div class="r num"><b>' + money(x.sum) + '</b></div></button>').join('') + '</div>';
+}
+
+SHEETS.returnConfirm = function (d) {
+  const x = findSale(d.id);
+  if (!x) return { title: '', body: '<p>' + h(t('sale_gone')) + '</p>' };
+  let body = '<p>' + h(t('return_text', { name: x.modelName, size: x.size })) + '</p>' +
+    '<div class="field-label">' + h(t('refund_sum')) + '</div><input class="input num" id="ret-price" inputmode="numeric" data-in="ret-price" value="' + (d.price || '') + '">' +
+    '<div class="field-label" style="margin-top:14px">' + h(t('refund_how')) + '</div><div class="seg">' +
+    '<button data-act="ret-pay" data-v="cash" aria-pressed="' + (d.pay === 'cash') + '">' + icon('cash') + h(t('pay_cash')) + '</button>' +
+    '<button data-act="ret-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button></div>' +
+    '<p class="muted small">' + h(t('return_note')) + '</p>' +
+    '<div class="foot"><button class="btn primary block" data-act="return-go">' + h(t('return_go')) + '</button></div>';
+  return { title: h(t('customer_return')), body };
+};
+
+SHEETS.cashOp = function (d) {
+  const s = App.state;
+  const handover = d.kind === 'handover';
+  let body = '';
+  if (handover) body += '<p class="muted">' + h(t('handover_text', { sum: money(s.cash.balance) })) + '</p>';
+  body += '<label class="field"><span>' + h(t('amount')) + '</span><input class="input num" id="cash-amount" inputmode="numeric" data-in="cash-amount" value="' + (d.amount || '') + '"></label>';
+  if (handover) {
+    body += '<div class="field-label">' + h(t('how')) + '</div><div class="seg" style="margin-bottom:14px">' +
+      '<button data-act="cash-how" data-v="kaspi" aria-pressed="' + (d.how === 'kaspi') + '">' + icon('phone') + h(t('how_kaspi')) + '</button>' +
+      '<button data-act="cash-how" data-v="hand" aria-pressed="' + (d.how === 'hand') + '">' + icon('cash') + h(t('how_hand')) + '</button></div>';
+  } else {
+    body += '<div class="field-label">' + h(t('expense_for')) + '</div><div class="chips" style="margin-bottom:8px">' +
+      t('expense_chips').split(',').map(c => '<button class="chip" data-act="cash-chip" data-v="' + h(c) + '" aria-pressed="' + (d.note === c) + '">' + h(c) + '</button>').join('') + '</div>';
+  }
+  body += '<label class="field"><span>' + h(t('comment')) + '</span><input class="input" id="cash-note" data-in="cash-note" value="' + h(d.note || '') + '" maxlength="120"></label>';
+  body += '<div class="foot"><button class="btn primary block" data-act="cash-go">' + h(handover ? t('handover_go', { sum: money(d.amount || 0) }) : t('expense_go', { sum: money(d.amount || 0) })) + '</button></div>';
+  return { title: h(handover ? t('handover') : t('expense')), body, focus: 'cash-amount' };
+};
+
+SHEETS.demand = function (d) {
+  const s = App.state;
+  const m = d.model ? findModel(d.model) : null;
+  let body = '<p class="muted">' + h(t('demand_text')) + '</p>';
+  if (m) {
+    body += '<div class="row" style="margin-bottom:12px">' + Photos.html(m, 'thumb') + '<div class="grow"><b>' + h(m.name) + '</b><div class="muted small">' + h(m.color) + '</div></div>' +
+      '<button class="btn small" data-act="demand-model" data-v="">' + h(t('other_model')) + '</button></div>';
+    const sizes = Seller.sizesOf(s, m);
+    body += '<div class="field-label">' + h(t('size')) + '</div><div class="sizes">' + sizes.map(z => '<button class="size mini' + ((s.stock[m.id] || {})[z] > 0 ? '' : ' zero') + '" data-act="demand-size" data-v="' + h(z) + '" aria-pressed="' + (d.size === z) + '"><b>' + h(z) + '</b></button>').join('') + '</div>';
+  }
+  body += '<label class="field" style="margin-top:14px"><span>' + h(m ? t('demand_note_opt') : t('demand_note')) + '</span><input class="input" id="dem-note" data-in="dem-note" value="' + h(d.note || '') + '" maxlength="150" placeholder="' + h(t('demand_ph')) + '"></label>';
+  body += '<div class="foot"><button class="btn primary block" data-act="demand-go">' + h(t('save')) + '</button></div>';
+  return { title: h(t('asked_missing')), body };
+};
+
+// Приход: новая модель или существующая. Ростовка × коробки.
+SHEETS.intake = function (d) {
+  const s = App.state || {};
+  const isOwner = App.me.role === 'owner';
+  const m = d.model ? (findModel(d.model) || (Owner.model && Owner.model(d.model))) : null;
+  const nm = d.newModel;
+  let body = '';
+  if (m) {
+    body += '<div class="row" style="margin-bottom:12px">' + Photos.html(m, 'thumb big') + '<div class="grow"><b>' + h(m.name) + '</b><div class="muted small">' + h(m.color) +
+      (m.price ? ', ' + money(m.price) : '') + '</div></div></div>';
+  } else {
+    body += '<label class="card row" style="cursor:pointer;margin-bottom:14px;border-style:dashed">' +
+      (d.photo ? '<span class="ph thumb big"><img src="' + h(d.photo) + '" alt=""></span>' : '<span class="ph thumb big" style="display:grid;place-items:center;color:var(--kraft-ink)">' + icon('camera') + '</span>') +
+      '<span class="grow"><b>' + h(d.photo ? t('photo_change') : t('photo_take')) + '</b><br><span class="muted small">' + h(t('photo_hint')) + '</span></span>' +
+      '<input type="file" accept="image/*" capture="environment" data-change="intake-photo" class="sr"></label>';
+    body += '<label class="field"><span>' + h(t('model_name')) + '</span><input class="input" id="nm-name" data-in="nm" data-k="name" value="' + h(nm.name || '') + '" maxlength="60" placeholder="' + h(t('model_name_ph')) + '"></label>';
+    body += '<label class="field"><span>' + h(t('color')) + '</span><input class="input" id="nm-color" data-in="nm" data-k="color" value="' + h(nm.color || '') + '" maxlength="40" placeholder="' + h(t('color_ph')) + '"></label>';
+    body += '<div class="row" style="align-items:flex-end"><label class="field grow"><span>' + h(t('size_from')) + '</span><input class="input num" id="nm-from" inputmode="decimal" data-in="nm-range" data-k="sizeFrom" value="' + h(nm.sizeFrom || '') + '"></label>' +
+      '<label class="field grow"><span>' + h(t('size_to')) + '</span><input class="input num" id="nm-to" inputmode="decimal" data-in="nm-range" data-k="sizeTo" value="' + h(nm.sizeTo || '') + '"></label></div>';
+    body += '<label class="field"><span>' + h(t('sale_price_label')) + '</span><input class="input num" id="nm-price" inputmode="numeric" data-in="nm" data-k="price" value="' + h(nm.price || '') + '" placeholder="7000"></label>';
+    if (isOwner || CFG.sellerSeesCost) body += '<label class="field"><span>' + h(t('cost_label')) + '</span><input class="input num" id="nm-cost" inputmode="numeric" data-in="nm" data-k="cost" value="' + h(nm.cost || '') + '"></label>';
+  }
+  const sizes = intakeSizes(d, m);
+  body += '<div class="field-label" style="margin-top:6px">' + h(t('in_one_box')) + '</div>';
+  if (sizes.length) {
+    body += '<div class="boxrow">' + sizes.map(z => {
+      const n = d.pattern[z] || 0;
+      return '<div class="boxcell"><div class="size' + (n ? '' : ' zero') + '"><b>' + h(z) + '</b><i>×' + n + '</i></div>' +
+        '<div class="pm"><button data-act="pat" data-v="' + h(z) + '" data-d="-1" aria-label="' + h(z) + ' −1">−</button><button data-act="pat" data-v="' + h(z) + '" data-d="1" aria-label="' + h(z) + ' +1">+</button></div></div>';
+    }).join('') + '</div>';
+    body += '<div class="row wrap-row" style="margin:10px 0 0"><button class="btn small" data-act="pat-all" data-v="1">' + h(t('one_each')) + '</button><button class="btn small" data-act="pat-all" data-v="0">' + h(t('clear')) + '</button>' +
+      '<button class="btn small" data-act="pat-extra">' + h(t('add_size')) + '</button></div>';
+  } else {
+    body += '<p class="note">' + h(t('enter_range_first')) + '</p>';
+  }
+  const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0);
+  body += '<div class="field-label" style="margin-top:16px">' + h(t('boxes_count')) + '</div><div class="stepper">' +
+    '<button data-act="boxes" data-d="-1" aria-label="−1">−</button><input class="input num" id="boxes" inputmode="numeric" data-in="boxes" value="' + d.boxes + '" aria-label="' + h(t('boxes_count')) + '">' +
+    '<button data-act="boxes" data-d="1" aria-label="+1">+</button></div>';
+  body += '<p class="muted small" id="intake-total">' + h(intakeTotalText(d)) + '</p>';
+  body += '<label class="row" style="gap:12px;margin:8px 0 4px;min-height:44px"><input type="checkbox" data-change="intake-initial" ' + (d.initial ? 'checked' : '') + ' style="width:22px;height:22px">' +
+    '<span>' + h(t('initial_label')) + '<br><span class="muted small">' + h(t('initial_hint')) + '</span></span></label>';
+  if (isOwner && App.state.spots) {
+    body += '<label class="field"><span>' + h(t('spot')) + '</span><select class="input" data-change="intake-spot">' + App.state.spots.map(sp => '<option value="' + h(sp.id) + '"' + (sp.id === d.spot ? ' selected' : '') + '>' + h(sp.name) + '</option>').join('') + '</select></label>';
+  }
+  const total = perBox * (d.boxes || 0);
+  body += '<div class="foot"><button class="btn primary block" id="intake-go" data-act="intake-go"' + (total ? '' : ' disabled') + '>' + h(total ? t('intake_go', { n: pairs(total) }) : t('intake_empty')) + '</button></div>';
+  return { title: h(m ? t('intake_of') : t('new_model')), body, focus: m ? '' : 'nm-name' };
+};
+
+function intakeSizes(d, m) {
+  const set = new Set(Object.keys(d.pattern));
+  if (m) {
+    sizesBetween(m.sizeFrom, m.sizeTo).forEach(x => set.add(x));
+    Object.keys(m.pattern || {}).forEach(x => set.add(x));
+  } else sizesBetween(d.newModel.sizeFrom, d.newModel.sizeTo).forEach(x => set.add(x));
+  (d.extra || []).forEach(x => set.add(x));
+  return Array.from(set).sort(sizeSort);
+}
+function intakeTotalText(d) {
+  const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0);
+  return t('intake_total', { box: pairs(perBox), boxes: d.boxes || 0, total: pairs(perBox * (d.boxes || 0)) });
+}
+
+SHEETS.install = function () {
+  return { title: h(t('install_title')), body: '<div class="stack"><p>' + h(t('install_android')) + '</p><p>' + h(t('install_ios')) + '</p><p class="muted small">' + h(t('install_note')) + '</p></div>' };
+};
+
+// ─── действия продавца ───────────────────────────────────
+
+Object.assign(ACTS, {
+  tab(el) { App.tab = el.dataset.v; window.scrollTo(0, 0); render(); },
+  'sell-open'(el) {
+    const m = findModel(el.dataset.id); if (!m) return;
+    Sheet.open('sale', { model: m.id, size: '', pay: '', price: m.price || 0 });
+  },
+  'pick-size'(el) { const d = Sheet.cur.data; d.size = el.dataset.v; Sheet.refresh(); },
+  'pick-pay'(el) { const d = Sheet.cur.data; d.pay = el.dataset.v; Sheet.refresh(); },
+  'price-step'(el) {
+    const d = Sheet.cur.data; d.price = Math.max(0, (Number(d.price) || 0) + Number(el.dataset.v)); Sheet.refresh();
+  },
+  async 'sale-go'() {
+    const d = Sheet.cur.data, s = App.state, m = findModel(d.model);
+    if (!m || !d.size || !d.pay || !(d.price > 0)) return;
+    if (((s.stock[m.id] || {})[d.size] || 0) <= 0 && !(await ask(t('size_zero_confirm', { size: d.size }), t('sell_anyway')))) return;
+    if (m.minPrice && d.price < m.minPrice && !(await ask(t('below_min_confirm', { min: money(m.minPrice) }), t('sell_anyway')))) return;
+    const op = enqueue({ op: 'sale', model: m.id, size: d.size, price: Math.round(d.price), pay: d.pay });
+    closeSheet();
+    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(d.price) }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
+  },
+  'sale-open'(el) { Sheet.open('saleInfo', { id: el.dataset.id }); },
+  async 'sale-cancel'(el) {
+    const x = findSale(el.dataset.id); if (!x) return;
+    if (!(await ask(t('cancel_confirm', { name: x.modelName, size: x.size }), t('cancel_sale'), { danger: true, cancel: t('keep') }))) return;
+    cancelSale(x);
+    closeSheet();
+  },
+  'return-open'() { Sheet.open('returns', { q: '' }); },
+  'return-pick'(el) {
+    const x = findSale(el.dataset.id); if (!x) return;
+    Sheet.open('returnConfirm', { id: x.id, price: x.price, pay: x.pay });
+  },
+  'ret-pay'(el) { Sheet.cur.data.pay = el.dataset.v; Sheet.refresh(); },
+  'return-go'() {
+    const d = Sheet.cur.data;
+    const price = Math.round(Number(d.price) || 0);
+    if (!(price > 0)) { toast(t('enter_price'), { bad: true }); return; }
+    enqueue({ op: 'return', sale: d.id, price, pay: d.pay });
+    closeSheet();
+    toast(t('return_done'));
+  },
+  'handover-open'() { Sheet.open('cashOp', { kind: 'handover', amount: Math.max(0, App.state.cash.balance), how: 'kaspi', note: '' }); },
+  'expense-open'() { Sheet.open('cashOp', { kind: 'expense', amount: '', note: '' }); },
+  'cash-how'(el) { Sheet.cur.data.how = el.dataset.v; Sheet.refresh(); },
+  'cash-chip'(el) { Sheet.cur.data.note = el.dataset.v; Sheet.refresh(); },
+  'cash-go'() {
+    const d = Sheet.cur.data;
+    const amount = Math.round(Number(String(d.amount).replace(/\s/g, '')) || 0);
+    if (!(amount > 0)) { toast(t('enter_amount'), { bad: true }); return; }
+    if (d.kind === 'expense' && !d.note) { toast(t('expense_need_note'), { bad: true }); return; }
+    const op = { op: 'cash', kind: d.kind, amount, how: d.how || '', note: d.note || '' };
+    if (App.me.role === 'owner') op.spot = d.spot;
+    enqueue(op);
+    closeSheet();
+    toast(d.kind === 'expense' ? t('expense_done', { sum: money(amount) }) : t('handover_done', { sum: money(amount) }));
+  },
+  'demand-open'() { Sheet.open('demand', { model: '', size: '', note: '' }); },
+  'demand-from-sale'() { const d = Sheet.cur.data; Sheet.open('demand', { model: d.model, size: d.size, note: '' }); },
+  'demand-model'(el) { Sheet.cur.data.model = el.dataset.v; Sheet.cur.data.size = ''; Sheet.refresh(); },
+  'demand-size'(el) { const d = Sheet.cur.data; d.size = d.size === el.dataset.v ? '' : el.dataset.v; Sheet.refresh(); },
+  'demand-go'() {
+    const d = Sheet.cur.data;
+    if (!d.model && !(d.note || '').trim()) { toast(t('demand_need'), { bad: true }); return; }
+    enqueue({ op: 'demand', model: d.model || '', size: d.size || '', note: (d.note || '').trim() });
+    closeSheet();
+    toast(t('demand_done'));
+  },
+  'intake-new'() {
+    const s = App.state;
+    const spot = (s.spots || []).find(x => x.id === (s.spot || App.me.spot)) || {};
+    const d = { model: '', newModel: { name: '', color: '', sizeFrom: spot.sizeFrom || '', sizeTo: spot.sizeTo || '', price: '', cost: '' }, pattern: {}, boxes: 1, initial: false, photo: '', spot: s.spot || App.me.spot || (s.spots && s.spots[0] && s.spots[0].id) };
+    sizesBetween(d.newModel.sizeFrom, d.newModel.sizeTo).forEach(z => { d.pattern[z] = 1; });
+    Sheet.open('intake', d);
+  },
+  'intake-existing'(el) {
+    const m = findModel(el.dataset.id) || (Owner.model && Owner.model(el.dataset.id)); if (!m) return;
+    const d = { model: m.id, pattern: {}, boxes: 1, initial: false, spot: m.spot };
+    if (m.pattern && Object.keys(m.pattern).length) Object.assign(d.pattern, m.pattern);
+    else sizesBetween(m.sizeFrom, m.sizeTo).forEach(z => { d.pattern[z] = 1; });
+    Sheet.open('intake', d);
+  },
+  pat(el) {
+    const d = Sheet.cur.data, z = el.dataset.v;
+    d.pattern[z] = Math.max(0, Math.min(99, (d.pattern[z] || 0) + Number(el.dataset.d)));
+    if (!d.pattern[z]) delete d.pattern[z];
+    Sheet.refresh();
+  },
+  'pat-all'(el) {
+    const d = Sheet.cur.data, m = d.model ? (findModel(d.model) || (Owner.model && Owner.model(d.model))) : null;
+    const v = Number(el.dataset.v);
+    const sizes = intakeSizes(d, m);
+    d.pattern = {};
+    if (v) sizes.forEach(z => { d.pattern[z] = v; });
+    Sheet.refresh();
+  },
+  async 'pat-extra'() {
+    const v = prompt(t('add_size_prompt'));
+    if (v == null) return;
+    const z = String(v).trim().replace(',', '.');
+    if (!z || z.length > 6) return;
+    const d = Sheet.cur.data; d.extra = (d.extra || []).concat([z]); d.pattern[z] = d.pattern[z] || 1;
+    Sheet.refresh();
+  },
+  boxes(el) { const d = Sheet.cur.data; d.boxes = Math.max(1, Math.min(99, (Number(d.boxes) || 1) + Number(el.dataset.d))); Sheet.refresh(); },
+  'intake-go'() {
+    const d = Sheet.cur.data;
+    const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0);
+    const boxes = Math.max(1, Number(d.boxes) || 1);
+    if (!perBox) { toast(t('intake_empty'), { bad: true }); return; }
+    const sizes = {};
+    Object.keys(d.pattern).forEach(z => { if (d.pattern[z]) sizes[z] = d.pattern[z] * boxes; });
+    const op = { op: 'intake', sizes, pattern: d.pattern, boxes, initial: !!d.initial };
+    if (App.me.role === 'owner') op.spot = d.spot;
+    let name;
+    if (d.model) { op.model = d.model; const m = findModel(d.model) || (Owner.model && Owner.model(d.model)); name = m ? m.name : ''; }
+    else {
+      const nm = d.newModel;
+      if (!(nm.name || '').trim()) { toast(t('need_name'), { bad: true }); document.getElementById('nm-name') && document.getElementById('nm-name').focus(); return; }
+      if (!(Number(nm.price) > 0) && !(App.me.role === 'owner')) { toast(t('need_price'), { bad: true }); document.getElementById('nm-price') && document.getElementById('nm-price').focus(); return; }
+      op.tempId = 'new-' + uuid().slice(0, 8);
+      op.newModel = { name: nm.name.trim(), color: (nm.color || '').trim(), sizeFrom: nm.sizeFrom, sizeTo: nm.sizeTo, price: Number(nm.price) || '', cost: Number(nm.cost) || '' };
+      if (d.photo) { op.newModel.photo = d.photo; Photos.set(op.tempId, d.photo); }
+      name = op.newModel.name;
+    }
+    enqueue(op);
+    closeSheet();
+    toast(t('intake_done', { name, n: pairs(perBox * boxes) }));
+  },
+  'install-open'() { Sheet.open('install'); },
+});
+
+Object.assign(INPUTS, {
+  q(el) { App.ui.q = el.value; const g = document.getElementById('grid'); if (g) g.innerHTML = Seller.grid(App.state, el.value); },
+  iq(el) { App.ui.iq = el.value; const g = document.getElementById('igrid'); if (g) g.innerHTML = Seller.intakeList(App.state, el.value); },
+  rq(el) {
+    const d = Sheet.cur.data; d.q = el.value;
+    const s = App.state, q = el.value.toLowerCase();
+    const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat(s.recent || []).filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
+    document.getElementById('rlist').innerHTML = returnList(list);
+  },
+  'sale-price'(el) {
+    const d = Sheet.cur.data; d.price = Number(el.value.replace(/\D/g, '')) || 0;
+    const m = findModel(d.model);
+    document.getElementById('price-warn').innerHTML = m ? priceWarn(m, d.price) : '';
+    document.getElementById('sale-go').outerHTML = saleButton(d);
+  },
+  'ret-price'(el) { Sheet.cur.data.price = Number(el.value.replace(/\D/g, '')) || 0; },
+  'cash-amount'(el) {
+    const d = Sheet.cur.data; d.amount = Number(el.value.replace(/\D/g, '')) || 0;
+    const b = document.querySelector('[data-act="cash-go"]');
+    if (b) b.textContent = d.kind === 'handover' ? t('handover_go', { sum: money(d.amount) }) : t('expense_go', { sum: money(d.amount) });
+  },
+  'cash-note'(el) { Sheet.cur.data.note = el.value; },
+  'dem-note'(el) { Sheet.cur.data.note = el.value; },
+  nm(el) { Sheet.cur.data.newModel[el.dataset.k] = el.value; },
+  'nm-range'(el) {
+    const d = Sheet.cur.data; d.newModel[el.dataset.k] = el.value.replace(',', '.');
+    clearTimeout(INPUTS._rt);
+    INPUTS._rt = setTimeout(() => {
+      // новый размерный ряд — по одной паре каждого размера
+      const list = sizesBetween(d.newModel.sizeFrom, d.newModel.sizeTo);
+      if (list.length) { d.pattern = {}; list.forEach(z => { d.pattern[z] = 1; }); }
+      const a = document.activeElement; const id = a && a.id;
+      Sheet.refresh();
+      if (id) { const e2 = document.getElementById(id); if (e2) e2.focus(); }
+    }, 700);
+  },
+  boxes(el) {
+    const d = Sheet.cur.data; d.boxes = Math.max(0, Math.min(99, Number(el.value.replace(/\D/g, '')) || 0));
+    document.getElementById('intake-total').textContent = intakeTotalText(d);
+    const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0), total = perBox * d.boxes;
+    const b = document.getElementById('intake-go'); b.disabled = !total; b.textContent = total ? t('intake_go', { n: pairs(total) }) : t('intake_empty');
+  },
+  async 'intake-photo'(el) {
+    const f = el.files && el.files[0]; if (!f) return;
+    try { Sheet.cur.data.photo = await compressPhoto(f); Sheet.refresh(); }
+    catch (e) { toast(t('photo_fail'), { bad: true }); }
+  },
+  'intake-initial'(el) { Sheet.cur.data.initial = el.checked; },
+  'intake-spot'(el) { Sheet.cur.data.spot = el.value; },
+});
+
+function cancelSaleOp(op) {
+  const i = App.queue.findIndex(q => q.id === op.id);
+  if (i >= 0) {
+    App.queue.splice(i, 1); LS.set('ss-queue', App.queue); recompute(); render(); toast(t('cancelled_done'));
+    return;
+  }
+  const ref = (App.refs || {})[op.id];
+  if (ref) { enqueue({ op: 'cancel', sale: ref }); toast(t('cancelled_done')); }
+}
+function cancelSale(x) {
+  if (x.pending) {
+    const opId = x.id.slice(2);
+    const i = App.queue.findIndex(q => q.id === opId);
+    if (i >= 0) { App.queue.splice(i, 1); LS.set('ss-queue', App.queue); recompute(); render(); toast(t('cancelled_done')); }
+    return;
+  }
+  enqueue({ op: 'cancel', sale: x.id });
+  toast(t('cancelled_done'));
+}

@@ -174,24 +174,36 @@ const Seller = {
       s.today = td;
     }
     const add = (m, size, q) => { const x = s.stock[m] = s.stock[m] || {}; x[size] = (x[size] || 0) + q; };
-    const my = (sum, n) => { s.my.todaySum = (s.my.todaySum || 0) + sum; s.my.monthSum = (s.my.monthSum || 0) + sum; s.my.todayPairs = (s.my.todayPairs || 0) + n; s.my.monthPairs = (s.my.monthPairs || 0) + n; };
+    // итоги «сегодня» и «месяц» — только за свой день/месяц: продажа 23:50 без связи после полуночи — вчерашняя
+    const off = Number(App.clockOff) || 0;
+    const opDay = ts => dayOf(Number(ts || Date.now()) + off), rowDay = x => (x.pending ? opDay(x.ts) : dayOf(x.ts));
+    const my = (sum, n, day) => {
+      day = day || td;
+      if (day.slice(0, 7) !== td.slice(0, 7)) return;
+      s.my.monthSum = (s.my.monthSum || 0) + sum; s.my.monthPairs = (s.my.monthPairs || 0) + n;
+      if (day === td) { s.my.todaySum = (s.my.todaySum || 0) + sum; s.my.todayPairs = (s.my.todayPairs || 0) + n; }
+    };
     const title = m => m.name + (m.color ? ' (' + m.color + ')' : '');
+    const exch = {}; // обмен: продажа нового размера — на того, кто продал первую пару (как на сервере)
     for (const op of queue) {
       if (op.op === 'sale') {
         const m = s.models.find(x => x.id === op.model);
         add(op.model, String(op.size), -1);
+        const who = (op.after && exch[op.after]) || { user: App.me.name, userId: App.me.id };
         const row = { id: 'q:' + op.id, ts: op.ts, model: op.model, modelName: m ? title(m) : '', size: String(op.size), qty: 1, price: op.price, sum: op.price,
-          pay: op.pay === 'split' ? 'cash' : op.pay, kaspi: op.pay === 'split' ? Number(op.kaspi) || 0 : 0, status: '', user: App.me.name, userId: App.me.id, pending: true };
-        s.sales.unshift(row);
+          pay: op.pay === 'split' ? 'cash' : op.pay, kaspi: op.pay === 'split' ? Number(op.kaspi) || 0 : 0, status: '', user: who.user, userId: who.userId, pending: true };
+        const d = opDay(op.ts);
+        (d < td ? s.recent : s.sales).unshift(row);
         s.cash.sales += cashPart(row); s.cash.balance += cashPart(row);
-        my(op.price, 1);
+        if (row.userId === App.me.id) my(op.price, 1, d);
       } else if (op.op === 'cancel') {
         const sid = op.sale || (op.saleOp && ((App.refs || {})[op.saleOp] || 'q:' + op.saleOp));
-        const x = s.sales.find(y => y.id === sid);
+        // после полуночи вчерашние продажи уже в «недавних» — отмену ищем и там
+        const x = s.sales.find(y => y.id === sid) || s.recent.find(y => y.id === sid);
         if (x && !x.status) {
           x.status = 'Отменена'; add(x.model, x.size, x.qty > 0 ? 1 : -1);
           s.cash.sales -= cashPart(x); s.cash.balance -= cashPart(x);
-          if (x.userId === App.me.id) my(-x.sum, -x.qty);
+          if (x.userId === App.me.id) my(-x.sum, -x.qty, rowDay(x));
         }
       } else if (op.op === 'return') {
         const x = s.sales.find(y => y.id === op.sale) || s.recent.find(y => y.id === op.sale);
@@ -203,9 +215,11 @@ const Seller = {
           const k = pay === 'cash' && x.kaspi > 0 && !op.pay ? Math.min(x.kaspi, price) : 0;
           const row = { id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price, sum: -price,
             pay, kaspi: -k, status: '', user: x.user || App.me.name, userId: x.userId || App.me.id, by: App.me.name, pending: true };
-          s.sales.unshift(row);
+          exch[op.id] = { user: row.user, userId: row.userId };
+          const d = opDay(op.ts);
+          if (d >= td) s.sales.unshift(row);
           s.cash.sales += cashPart(row); s.cash.balance += cashPart(row);
-          if (row.userId === App.me.id) my(-price, -1);
+          if (row.userId === App.me.id) my(-price, -1, d);
         }
       } else if (op.op === 'intake') {
         let mid = op.model;
@@ -299,7 +313,8 @@ SHEETS.saleInfo = function (d) {
   const x = findSale(d.id);
   if (!x) return { title: '', body: '<p>' + h(t('sale_gone')) + '</p>' };
   const cancelled = /^Отмен/.test(x.status);
-  const mine = x.userId === App.me.id;
+  // возврат и обмен отменяет тот, кто их оформил (в их строке «Продавец» — автор первой продажи), как на сервере
+  const mine = x.by ? x.by === App.me.name : x.userId === App.me.id;
   const fresh = Date.now() - x.ts < (App.state.undoMin || 15) * 60000;
   let body = '<div class="card"><div class="kv"><span>' + h(t('when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
     '<div class="kv"><span>' + h(t('size')) + '</span><b>' + h(x.size) + '</b></div>' +
@@ -654,8 +669,9 @@ Object.assign(ACTS, {
     Sheet.refresh();
   },
   boxes(el) { const d = Sheet.cur.data; d.boxes = Math.max(1, Math.min(99, (Number(d.boxes) || 1) + Number(el.dataset.d))); Sheet.refresh(); },
-  'intake-go'(el) {
+  async 'intake-go'(el) {
     const d = Sheet.cur.data;
+    if (d.busy) return;
     const next = !!(el && el.dataset && el.dataset.next);
     const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0);
     const boxes = Math.max(1, Number(d.boxes) || 1);
@@ -670,6 +686,30 @@ Object.assign(ACTS, {
       const nm = d.newModel;
       if (!(nm.name || '').trim()) { toast(t('need_name'), { bad: true }); document.getElementById('nm-name') && document.getElementById('nm-name').focus(); return; }
       if (!(digits(nm.price) > 0) && !(App.me.role === 'owner')) { toast(t('need_price'), { bad: true }); document.getElementById('nm-price') && document.getElementById('nm-price').focus(); return; }
+      // такая модель на точке уже есть (то же название и цвет) — предлагаем добавить пары к ней, а не заводить вторую плитку
+      const norm = v => String(v || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+      const spot = App.me.role === 'owner' ? d.spot : App.me.spot;
+      const twin = (App.state.models || []).find(m => !/^new-/.test(m.id) && m.active !== false && (!m.spot || m.spot === spot) &&
+        norm(m.name) === norm(nm.name) && norm(m.color) === norm(nm.color));
+      if (twin) {
+        d.busy = true;
+        let same;
+        try { same = await ask(t('twin_q', { name: twin.name + (twin.color ? ' (' + twin.color + ')' : ''), price: twin.price ? money(twin.price) : '—' }), t('twin_add'), { cancel: t('twin_new') }); }
+        finally { d.busy = false; }
+        if (Sheet.cur && Sheet.cur.data !== d) return; // окно закрыли, пока спрашивали
+        if (same) {
+          op.model = twin.id;
+          enqueue(op);
+          toast(t('intake_done', { name: twin.name, n: pairs(perBox * boxes) }));
+          if (next) {
+            const pat = {};
+            sizesBetween(nm.sizeFrom, nm.sizeTo).forEach(z => { pat[z] = 1; });
+            Sheet.cur.data = { model: '', newModel: { name: '', color: '', sizeFrom: nm.sizeFrom, sizeTo: nm.sizeTo, price: '', cost: '' }, pattern: pat, boxes: 1, initial: d.initial, photo: '', spot: d.spot };
+            Sheet.refresh(true);
+          } else closeSheet();
+          return;
+        }
+      }
       op.tempId = 'new-' + uuid().slice(0, 8);
       op.newModel = { name: nm.name.trim(), color: (nm.color || '').trim(), sizeFrom: nm.sizeFrom, sizeTo: nm.sizeTo, price: digits(nm.price) || '', cost: digits(nm.cost) || '' };
       if (d.photo) { op.newModel.photo = d.photo; Photos.set(op.tempId, d.photo); }

@@ -234,7 +234,8 @@ const Owner = {
       by[d].cash += cashPart(x); by[d].kaspi += kaspiPart(x);
     });
     const W = Math.max(280, Math.min(560, (document.documentElement.clientWidth || 375) - (window.innerWidth >= 900 ? 160 : 66)));
-    const max = Math.max(1, ...days.map(d => by[d].cash + by[d].kaspi));
+    // день с возвратом наличными (наличные < 0): столбик Kaspi стоит от нуля, а не уходит под ось
+    const max = Math.max(1, ...days.map(d => Math.max(0, by[d].cash) + Math.max(0, by[d].kaspi)));
     const step = niceStep(max);
     const top = Math.ceil(max / step) * step;
     const H = 200, padL = 10 + 6.4 * shortMoney(top).length, padB = 22, padT = 10, plotW = W - padL - 6, plotH = H - padB - padT;
@@ -251,7 +252,7 @@ const Owner = {
       const op = inPeriod ? '' : ' opacity=".35"';
       // наличные снизу, Kaspi сверху; 2 px зазор; скругление только у верхнего конца
       if (v1 > 0) { const top1 = y(v1), hgt = y(0) - top1 - (v2 > 0 ? 1 : 0); bars += roundTopRect(x0, top1 + (v2 > 0 ? 1 : 0), bw, Math.max(1, hgt), v2 > 0 ? 0 : 4, C_CASH, op); }
-      if (v2 > 0) { const t2 = y(v1 + v2), hgt = y(v1) - t2 - (v1 > 0 ? 1 : 0); bars += roundTopRect(x0, t2, bw, Math.max(1, hgt), 4, C_KASPI, op); }
+      if (v2 > 0) { const b = Math.max(0, v1), t2 = y(b + v2), hgt = y(b) - t2 - (v1 > 0 ? 1 : 0); bars += roundTopRect(x0, t2, bw, Math.max(1, hgt), 4, C_KASPI, op); }
       if (i % labelEvery === 0 || i === days.length - 1) g += '<text x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle">' + Number(d.slice(8)) + '</text>';
       hits += '<rect x="' + (padL + slot * i) + '" y="' + padT + '" width="' + slot + '" height="' + plotH + '" fill="transparent" data-tip="' + h(dateLabel(d) + '|' + money(v1 + v2) + '|' + money(v1) + '|' + money(v2)) + '"/>';
     });

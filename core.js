@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.2.3';
+const APP_VERSION = '2.2.4';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -111,10 +111,14 @@ function money(n, noSign) {
 }
 function signedMoney(n) { return (n > 0 ? '+' : '') + money(n); }
 // размер как на сервере (sizeVal_): 36, 36.5, «36,0» → 36; буквенные — до 6 знаков; иначе ''
+// размер, который вводят руками («Другой размер»): 15–50 и половинки, «38-39» или до 4 букв (S, XL).
+// Опечатки «8», «360», «38A» не принимаем — иначе появится отдельный «размер» с остатком (как на сервере, sizeOk_)
 function normSize(v) {
   const s = String(v == null ? '' : v).trim().replace(',', '.').replace(/^(\d{1,2})\.0$/, '$1');
-  if (/^\d{1,2}(\.5)?$/.test(s)) return String(Number(s));
-  if (/^[0-9A-Za-zА-Яа-яЁё\-\/]{1,6}$/.test(s)) return s.toUpperCase();
+  if (/^\d{1,2}(\.5)?$/.test(s)) { const n = Number(s); return n >= 15 && n <= 50 ? String(n) : ''; }
+  const r = s.match(/^(\d{2})[-\/](\d{2})$/);
+  if (r) return +r[1] >= 15 && +r[2] <= 50 && +r[1] < +r[2] ? s : '';
+  if (/^[A-Za-zА-Яа-яЁё]{1,4}$/.test(s)) return s.toUpperCase();
   return '';
 }
 // оплата частями: продажа «наличными» с частью «из них Kaspi» (у возврата обе суммы отрицательные)
@@ -356,6 +360,11 @@ async function doSync() {
   if (!App.token || !App.api || !App.me) return;
   const token = App.token, me = App.me.id;
   if (Q.fresh()) { recompute(); render(); }
+  const orphans = failOrphans();
+  if (orphans.length) {
+    App.failed = capFailed(orphans.concat(App.failed)); Q.save(); Q.saveFailed(); recompute(); render();
+    toast(t('err_rejected', { n: orphans.length, why: errText('model_failed') }), { bad: true, ms: 9000, action: t('details'), fn: () => Sheet.open('net') });
+  }
   const ops = App.queue.slice(0, BATCH);
   ops.forEach(op => App.sending.add(op.id));
   // ответ может потеряться, а запись — остаться на сервере: такую операцию отменяем только через сервер
@@ -397,6 +406,24 @@ async function doSync() {
 }
 
 // Ответ сервера по каждой операции: записано / отклонено (насовсем) / сбой (повторим).
+// «Не записалось»: неотправленные (сбой, отложено) не обрезаются никогда, отклонённые — до 30 последних
+const UNSENT_ERR = /^(busy|server|wait)$/;
+function capFailed(list) { let n = 0; return list.filter(x => UNSENT_ERR.test(x.err) || ++n <= 30); }
+
+// Приход новой модели отклонён — её продажи и прочие записи не будут приняты никогда: сразу в «Не записалось».
+// Также подбираем «сирот»: запись про модель new-…, чьего прихода нет ни в очереди, ни среди отложенных.
+function failOrphans(extraDead) {
+  const alive = new Set();
+  App.queue.forEach(q => { if (q.tempId) alive.add(q.tempId); });
+  App.failed.forEach(x => { if (x.op && x.op.tempId && UNSENT_ERR.test(x.err)) alive.add(x.op.tempId); });
+  (extraDead || []).forEach(id => alive.delete(id));
+  const dead = App.queue.filter(q => !q.tempId && /^new-/.test(String(q.model || '')) && !alive.has(q.model) && !App.sending.has(q.id));
+  if (!dead.length) return [];
+  const ids = new Set(dead.map(q => q.id));
+  App.queue = App.queue.filter(q => !ids.has(q.id));
+  return dead.map(q => ({ op: noPin(q), err: 'model_failed', at: Date.now() }));
+}
+
 function handleResults(ops, results) {
   const byId = {};
   results.forEach(r => { byId[r.id] = r; });
@@ -430,13 +457,15 @@ function handleResults(ops, results) {
   });
   if (!drop.size && !errors.length) { Q.save(); return false; }
   App.queue = App.queue.filter(op => !drop.has(op.id));
+  const deadTemp = ops.filter(op => op.tempId && byId[op.id] && !byId[op.id].ok && byId[op.id].fatal).map(op => op.tempId);
+  if (deadTemp.length) errors.push.apply(errors, failOrphans(deadTemp));
   Q.save();
   // номера документов храним недолго — они нужны только для быстрой отмены
   const keys = Object.keys(App.refs);
   if (keys.length > 200) keys.slice(0, keys.length - 200).forEach(k => delete App.refs[k]);
   LS.set('ss-refs', App.refs);
   if (errors.length) {
-    App.failed = errors.concat(App.failed).slice(0, 30);
+    App.failed = capFailed(errors.concat(App.failed));
     Q.saveFailed();
     toast(t('err_rejected', { n: errors.length, why: errText(errors[0].err) }), { bad: true, ms: 9000, action: t('details'), fn: () => Sheet.open('net') });
   }
@@ -569,7 +598,7 @@ function migrateLegacy() {
     App.queue = App.queue.concat(legacy.filter(op => op && op.id && !have.has(op.id)).map(op => Object.assign({ by: App.me.id }, op)));
     Q.save();
   }
-  if (Array.isArray(lf) && lf.length) { App.failed = lf.concat(App.failed).slice(0, 30); Q.saveFailed(); }
+  if (Array.isArray(lf) && lf.length) { App.failed = capFailed(lf.concat(App.failed)); Q.saveFailed(); }
   if (legacy != null) LS.del('ss-queue');
   if (lf != null) LS.del('ss-failed');
 }
@@ -836,10 +865,20 @@ const ACTS = {
     const op = App.queue.find(x => x.id === el.dataset.id);
     if (!op || App.sending.has(op.id)) return;
     unqueue(op.id, true);
-    App.failed = [{ op: noPin(op), err: 'server', at: Date.now() }].concat(App.failed).slice(0, 30); Q.saveFailed();
+    App.failed = capFailed([{ op: noPin(op), err: 'server', at: Date.now() }].concat(App.failed)); Q.saveFailed();
     recompute(); render(); Sheet.refresh();
   },
-  'clear-failed'() { App.failed = []; Q.saveFailed(); Sheet.refresh(); render(); },
+  async 'clear-failed'() {
+    const n = App.failed.filter(x => !UNSENT_ERR.test(x.err)).length; if (!n) return;
+    if (!(await ask(t('clear_failed_q', { n }), t('clear_list'), { danger: true }))) return;
+    App.failed = App.failed.filter(x => UNSENT_ERR.test(x.err)); Q.saveFailed(); Sheet.refresh(); render();
+  },
+  async 'drop-failed'(el) {
+    const x = App.failed[Number(el.dataset.i)]; if (!x) return;
+    if (!(await ask(t('drop_unsent_q', { what: opLabel(x.op) }), t('delete_forever'), { danger: true }))) return;
+    const i = App.failed.indexOf(x); if (i >= 0) App.failed.splice(i, 1);
+    Q.saveFailed(); recompute(); Sheet.refresh(); render();
+  },
   'retry-failed'(el) {
     const x = App.failed[Number(el.dataset.i)]; if (!x) return;
     App.failed.splice(Number(el.dataset.i), 1); Q.saveFailed();
@@ -913,8 +952,9 @@ SHEETS.net = function () {
     (op.tries > 2 ? ', ' + h(t('net_tries', { n: op.tries })) : '') + '</div></div>' +
     (op.tries >= 5 && !App.sending.has(op.id) ? '<button class="btn small" data-act="park-op" data-id="' + h(op.id) + '">' + h(t('net_park')) + '</button>' : '') + '</div>').join('') + '</div>';
   if (f.length) body += '<h3>' + h(t('net_failed')) + '</h3><p class="muted small">' + h(t('net_failed_hint')) + '</p><div class="list">' + f.map((x, i) => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(x.op)) + '</div><div class="s">' + h(whenLabel(x.op.ts)) + '</div><div class="s bad">' + h(errText(x.err)) + '</div></div>' +
-    (/^(busy|server|unknown_op)$/.test(x.err) ? '<button class="btn small" data-act="retry-failed" data-i="' + i + '">' + h(t('retry')) + '</button>' : '') + '</div>').join('') + '</div>' +
-    '<button class="btn link" data-act="clear-failed">' + h(t('clear_list')) + '</button>';
+    (/^(busy|server|unknown_op)$/.test(x.err) ? '<button class="btn small" data-act="retry-failed" data-i="' + i + '">' + h(t('retry')) + '</button>' : '') +
+    (UNSENT_ERR.test(x.err) ? '<button class="btn small link" data-act="drop-failed" data-i="' + i + '">' + h(t('delete_forever')) + '</button>' : '') + '</div>').join('') + '</div>' +
+    (f.some(x => !UNSENT_ERR.test(x.err)) ? '<button class="btn link" data-act="clear-failed">' + h(t('clear_list')) + '</button>' : '');
   body += '<p class="muted small">' + h(t('version_line', { app: APP_VERSION, server: App.serverVersion || '—' })) + '</p>';
   body += '<div class="foot"><button class="btn primary block" data-act="retry">' + icon('refresh') + h(t('sync_now')) + '</button></div>';
   return { title: h(t('net_title')), body };

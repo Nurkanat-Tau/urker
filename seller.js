@@ -317,13 +317,34 @@ function returnList(list) {
 SHEETS.returnConfirm = function (d) {
   const x = findSale(d.id);
   if (!x) return { title: '', body: '<p>' + h(t('sale_gone')) + '</p>' };
-  let body = '<p>' + h(t('return_text', { name: x.modelName, size: x.size })) + '</p>' +
-    '<div class="card"><div class="kv"><span>' + h(t('sold_when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
-    '<div class="kv"><span>' + h(t('refund_sum')) + '</span><b class="num">' + money(x.price) + '</b></div>' +
-    '<div class="kv"><span>' + h(t('refund_how')) + '</span><b>' + h(t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi')) + '</b></div></div>' +
-    '<p class="muted small">' + h(x.pay === 'cash' ? t('return_note_cash') : t('return_note_kaspi')) + '</p>' +
-    '<div class="foot"><button class="btn primary block" data-act="return-go">' + h(t('return_go_sum', { sum: money(x.price) })) + '</button></div>';
-  return { title: h(t('customer_return')), body };
+  const m = findModel(x.model), s = App.state;
+  const old = (s.returnDays || 14) * 86400e3 < Date.now() - x.ts;
+  const ex = d.xsize && !old;
+  let body;
+  if (ex) {
+    // обмен: деньги не двигаются — возврат старой пары и продажа новой по той же цене и оплате
+    body = '<p>' + h(t('exchange_text', { name: x.modelName, a: x.size, b: d.xsize, pay: t('pay_' + x.pay) })) + '</p>';
+  } else {
+    body = '<p>' + h(t('return_text', { name: x.modelName, size: x.size })) + '</p>' +
+      '<div class="card"><div class="kv"><span>' + h(t('sold_when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
+      '<div class="kv"><span>' + h(t('refund_sum')) + '</span><b class="num">' + money(x.price) + '</b></div>' +
+      '<div class="kv"><span>' + h(t('refund_how')) + '</span><b>' + h(t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi')) + '</b></div></div>' +
+      '<p class="muted small">' + h(x.pay === 'cash' ? t('return_note_cash') : t('return_note_kaspi')) + '</p>';
+  }
+  if (old) body += '<p class="note warn">' + h(t('return_too_old', { n: s.returnDays || 14 })) + '</p>';
+  else if (m) {
+    const stock = s.stock[m.id] || {};
+    const sizes = Seller.sizesOf(s, m).filter(z => String(z) !== String(x.size));
+    if (sizes.length) body += '<div class="field-label" style="margin-top:14px">' + h(ex ? t('size') : t('exchange_pick')) + '</div><div class="sizes" role="group">' + sizes.map(z => {
+      const q = stock[z] || 0;
+      return '<button class="size' + (q <= 0 ? ' zero' : '') + '" data-act="exch-size" data-v="' + h(z) + '" aria-pressed="' + (d.xsize === z) + '"><b>' + h(z) + '</b><i>' + (q > 0 ? h(t('pcs', { n: q })) : h(t('none'))) + '</i></button>';
+    }).join('') + '</div>';
+  }
+  body += '<div class="foot">' + (ex
+    ? '<button class="btn primary block" data-act="exchange-go">' + h(t('exchange_go', { a: x.size, b: d.xsize })) + '</button>' +
+      '<button class="btn block" style="margin-top:8px" data-act="return-go">' + h(t('exchange_refund', { sum: money(x.price) })) + '</button>'
+    : '<button class="btn primary block" data-act="return-go"' + (old ? ' disabled' : '') + '>' + h(t('return_go_sum', { sum: money(x.price) })) + '</button>') + '</div>';
+  return { title: h(t(ex ? 'exchange_title' : 'customer_return')), body };
 };
 
 // Пересчёт кассы: продавец считает наличные, разница записывается и видна владельцу.
@@ -514,6 +535,19 @@ Object.assign(ACTS, {
     enqueue({ op: 'return', sale: x.id });
     closeSheet();
     toast(t('return_done_sum', { sum: money(x.price), how: t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
+  },
+  'exch-size'(el) { const d = Sheet.cur.data; d.xsize = el.dataset.v && d.xsize !== el.dataset.v ? el.dataset.v : ''; Sheet.refresh(); },
+  async 'exchange-go'() {
+    const d = Sheet.cur.data, x = findSale(d.id), s = App.state;
+    if (!x || !d.xsize || d.busy) return;
+    d.busy = true;
+    try { if (((s.stock[x.model] || {})[d.xsize] || 0) <= 0 && !(await ask(t('size_zero_confirm', { size: d.xsize }), t('sell_anyway')))) return; }
+    finally { d.busy = false; }
+    if (!Sheet.cur || Sheet.cur.data !== d) return;
+    const r = enqueue({ op: 'return', sale: x.id, note: t('exchange_note', { b: d.xsize }) });
+    enqueue({ op: 'sale', model: x.model, size: d.xsize, price: x.price, pay: x.pay, after: r.id });
+    closeSheet();
+    toast(t('exchange_done', { a: x.size, b: d.xsize }));
   },
   'cashcount-open'() { Sheet.open('cashCount', { amount: '' }); },
   async 'cashcount-go'() {

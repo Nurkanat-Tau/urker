@@ -39,9 +39,21 @@ const Seller = {
   },
 
   filterModels(s, q) {
-    q = (q || '').trim().toLowerCase();
-    return s.models.filter(m => !q || (m.name + ' ' + m.color + ' ' + m.id).toLowerCase().includes(q))
-      .sort((a, b) => (this.total(s, b.id) > 0) - (this.total(s, a.id) > 0) || (b.sold14 || 0) - (a.sold14 || 0) || a.name.localeCompare(b.name));
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    const sizesQ = words.filter(w => /^\d{2}([.,]5)?$/.test(w)).map(w => w.replace(',', '.'));
+    const textQ = words.filter(w => !/^\d{2}([.,]5)?$/.test(w)).join(' ');
+    // Порядок — раз в несколько часов (наличие, продаваемость): после продажи плитки остаются на своих местах
+    const now = Date.now();
+    if (!App.ui.rank || now - (App.ui.rankAt || 0) > 3 * 3600e3 || App.ui.rankFor !== App.me.id) {
+      const r = {};
+      s.models.slice().sort((a, b) => (this.total(s, b.id) > 0) - (this.total(s, a.id) > 0) || (b.sold14 || 0) - (a.sold14 || 0) || a.name.localeCompare(b.name))
+        .forEach((m, i) => { r[m.id] = i; });
+      App.ui.rank = r; App.ui.rankAt = now; App.ui.rankFor = App.me.id;
+    }
+    const rank = App.ui.rank;
+    return s.models.filter(m => textMatch(m.name + ' ' + m.color + ' ' + m.id, textQ) &&
+        sizesQ.every(z => ((s.stock[m.id] || {})[z] || 0) > 0))
+      .sort((a, b) => (a.id in rank ? rank[a.id] : -1) - (b.id in rank ? rank[b.id] : -1) || a.name.localeCompare(b.name));
   },
 
   total(s, id) { const st = s.stock[id] || {}; return Object.values(st).reduce((a, b) => a + Math.max(0, b), 0); },
@@ -210,11 +222,17 @@ const Seller = {
 // ─── окна продавца ───────────────────────────────────────
 
 function findModel(id) { return App.state && App.state.models.find(m => m.id === id); }
-function findSale(id) { const s = App.state; return s && (s.sales.find(x => x.id === id) || (s.recent || []).find(x => x.id === id)); }
+function findSale(id) {
+  const s = App.state; if (!s) return null;
+  const look = x => s.sales.find(y => y.id === x) || (s.recent || []).find(y => y.id === x);
+  // окно открыто на неотправленной продаже, а она тем временем записалась — ищем по номеру документа
+  return look(id) || (/^q:/.test(id) && App.refs[id.slice(2)] ? look(App.refs[id.slice(2)]) : null);
+}
 
 SHEETS.sale = function (d) {
-  const s = App.state, m = findModel(d.model);
+  const s = App.state, m = findModel(d.model) || d.m;
   if (!m) return { title: '', body: '<p>' + h(t('model_gone')) + '</p>' };
+  d.m = m;
   const stock = s.stock[m.id] || {};
   const sizes = Seller.sizesOf(s, m);
   const price = d.price;
@@ -269,7 +287,7 @@ SHEETS.saleInfo = function (d) {
       body += '<div class="foot"><button class="btn danger block" data-act="sale-cancel" data-id="' + h(x.id) + '">' + h(t('cancel_sale')) + '</button>' +
         '<p class="muted small">' + h(t('cancel_hint')) + '</p></div>';
     } else {
-      body += '<p class="note" style="margin-top:12px">' + h(t('cancel_owner_only', { n: App.state.undoMin || 15 })) + '</p>';
+      body += '<p class="note" style="margin-top:12px">' + h(!mine && fresh ? t('cancel_other', { name: x.user, n: App.state.undoMin || 15 }) : t('cancel_owner_only', { n: App.state.undoMin || 15 })) + '</p>';
       if (x.qty > 0) body += '<div class="foot"><button class="btn block" data-act="return-pick" data-id="' + h(x.id) + '">' + icon('undo') + h(t('customer_return')) + '</button></div>';
     }
   }
@@ -278,13 +296,17 @@ SHEETS.saleInfo = function (d) {
 
 SHEETS.returns = function (d) {
   const s = App.state;
-  const q = (d.q || '').toLowerCase();
-  const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat((s.recent || []).filter(x => !x.status && !x.pending))
-    .filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
+  const list = returnable(s, d.q);
   let body = '<p class="muted">' + h(t('return_pick')) + '</p><div class="search" style="margin-bottom:10px">' + icon('search') +
     '<input class="input" id="rq" type="search" data-in="rq" value="' + h(d.q || '') + '" placeholder="' + h(t('search_model')) + '"></div><div id="rlist">' + returnList(list) + '</div>';
   return { title: h(t('customer_return')), body };
 };
+function returnable(s, q) {
+  const seen = new Set();
+  return s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat((s.recent || []).filter(x => x.qty > 0 && !x.status && !x.pending))
+    .filter(x => { if (seen.has(x.id)) return false; seen.add(x.id); return true; })
+    .filter(x => textMatch(x.modelName + ' ' + x.size + ' ' + (x.user || ''), q));
+}
 function returnList(list) {
   if (!list.length) return '<div class="empty-box">' + h(t('return_none')) + '</div>';
   return '<div class="list">' + list.slice(0, 80).map(x => '<button class="item" data-act="return-pick" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
@@ -328,7 +350,7 @@ function cashRow(x) {
   else if (x.kind === 'count') title = t('cash_count_done');
   else title = t('cash_adjust') + (x.note ? ': ' + x.note : '');
   if (x.pending) tag = '<span class="tag warn">' + h(t('not_sent')) + '</span>';
-  else if (x.kind === 'handover') tag = x.confirmed ? '<span class="tag ok">' + h(t('received')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>';
+  else if (x.kind === 'handover') tag = x.confirmed ? '<span class="tag ok">' + h(t('received')) + '</span>' : x.status === 'rejected' ? '<span class="tag bad">' + h(t('rejected')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>';
   else if (x.kind === 'expense') tag = x.status === 'ok' ? '<span class="tag ok">' + h(t('approved')) + '</span>' : x.status === 'rejected' ? '<span class="tag bad">' + h(t('rejected')) + '</span>' : '<span class="tag">' + h(t('awaiting')) + '</span>';
   else if (x.kind === 'count') tag = x.diff ? '<span class="tag ' + (x.diff < 0 ? 'bad' : 'warn') + '">' + h(signedMoney(x.diff)) + '</span>' : '<span class="tag ok">' + h(t('count_match')) + '</span>';
   return '<div class="item"><div class="grow"><div class="t">' + h(title) + '</div>' +
@@ -383,7 +405,7 @@ SHEETS.intake = function (d) {
     body += '<label class="card row" style="cursor:pointer;margin-bottom:14px;border-style:dashed">' +
       (d.photo ? '<span class="ph thumb big"><img src="' + h(d.photo) + '" alt=""></span>' : '<span class="ph thumb big" style="display:grid;place-items:center;color:var(--kraft-ink)">' + icon('camera') + '</span>') +
       '<span class="grow"><b>' + h(d.photo ? t('photo_change') : t('photo_take')) + '</b><br><span class="muted small">' + h(t('photo_hint')) + '</span></span>' +
-      '<input type="file" accept="image/*" capture="environment" data-change="intake-photo" class="sr"></label>';
+      '<input type="file" accept="image/*" data-change="intake-photo" class="sr"></label>';
     body += '<label class="field"><span>' + h(t('model_name')) + '</span><input class="input" id="nm-name" data-in="nm" data-k="name" value="' + h(nm.name || '') + '" maxlength="60" placeholder="' + h(t('model_name_ph')) + '"></label>';
     body += '<label class="field"><span>' + h(t('color')) + '</span><input class="input" id="nm-color" data-in="nm" data-k="color" value="' + h(nm.color || '') + '" maxlength="40" placeholder="' + h(t('color_ph')) + '"></label>';
     body += '<div class="row" style="align-items:flex-end"><label class="field grow"><span>' + h(t('size_from')) + '</span><input class="input num" id="nm-from" inputmode="decimal" data-in="nm-range" data-k="sizeFrom" value="' + h(nm.sizeFrom || '') + '"></label>' +
@@ -413,11 +435,16 @@ SHEETS.intake = function (d) {
   body += '<p class="muted small" id="intake-total">' + h(intakeTotalText(d)) + '</p>';
   body += '<label class="row" style="gap:12px;margin:8px 0 4px;min-height:44px"><input type="checkbox" data-change="intake-initial" ' + (d.initial ? 'checked' : '') + ' style="width:22px;height:22px">' +
     '<span>' + h(t('initial_label')) + '<br><span class="muted small">' + h(t('initial_hint')) + '</span></span></label>';
-  if (isOwner && App.state.spots) {
+  if (isOwner && App.state.spots && m) {
+    const sp = App.state.spots.find(x => x.id === m.spot);
+    body += '<p class="muted small">' + h(t('spot')) + ': ' + h(sp ? sp.name : m.spot) + '</p>';
+  } else if (isOwner && App.state.spots) {
     body += '<label class="field"><span>' + h(t('spot')) + '</span><select class="input" data-change="intake-spot">' + App.state.spots.map(sp => '<option value="' + h(sp.id) + '"' + (sp.id === d.spot ? ' selected' : '') + '>' + h(sp.name) + '</option>').join('') + '</select></label>';
   }
   const total = perBox * (d.boxes || 0);
-  body += '<div class="foot"><button class="btn primary block" id="intake-go" data-act="intake-go"' + (total ? '' : ' disabled') + '>' + h(total ? t('intake_go', { n: pairs(total) }) : t('intake_empty')) + '</button></div>';
+  body += '<div class="foot"><button class="btn primary block" id="intake-go" data-act="intake-go"' + (total ? '' : ' disabled') + '>' + h(total ? t('intake_go', { n: pairs(total) }) : t('intake_empty')) + '</button>' +
+    // первый ввод остатков: много моделей подряд — окно не закрываем, диапазон и галочка остаются
+    (!m ? '<button class="btn block" data-act="intake-go" data-next="1" style="margin-top:8px"' + (total ? '' : ' disabled') + '>' + h(t('intake_go_next')) + '</button>' : '') + '</div>';
   return { title: h(m ? t('intake_of') : t('new_model')), body, focus: m ? '' : 'nm-name' };
 };
 
@@ -452,11 +479,18 @@ Object.assign(ACTS, {
   'price-step'(el) {
     const d = Sheet.cur.data; d.price = Math.max(0, (Number(d.price) || 0) + Number(el.dataset.v)); Sheet.refresh();
   },
-  async 'sale-go'() {
-    const d = Sheet.cur.data, s = App.state, m = findModel(d.model);
-    if (!m || !d.size || !d.pay || !(d.price > 0)) return;
-    if (((s.stock[m.id] || {})[d.size] || 0) <= 0 && !(await ask(t('size_zero_confirm', { size: d.size }), t('sell_anyway')))) return;
-    if (m.minPrice && d.price < m.minPrice && !(await ask(t('below_min_confirm', { min: money(m.minPrice) }), t('sell_anyway')))) return;
+  async 'sale-go'(el) {
+    const d = Sheet.cur.data, s = App.state, m = findModel(d.model) || d.m;
+    if (!m || !d.size || !d.pay || !(d.price > 0) || d.busy) return;
+    d.busy = true; // двойное нажатие — одна продажа
+    try {
+      if (((s.stock[m.id] || {})[d.size] || 0) <= 0 && !(await ask(t('size_zero_confirm', { size: d.size }), t('sell_anyway')))) return;
+      // 800 вместо 8 000 (или лишний ноль) — один вопрос, про ноль; иначе — про минимальную цену
+      const far = m.price && Math.abs(d.price - m.price) >= m.price * 0.3;
+      if (far && !(await ask(t('price_far_confirm', { sum: money(d.price), rec: money(m.price) }), t('sell_for', { sum: money(d.price) })))) return;
+      if (!far && m.minPrice && d.price < m.minPrice && !(await ask(t('below_min_confirm', { min: money(m.minPrice) }), t('sell_anyway')))) return;
+    } finally { d.busy = false; }
+    if (!Sheet.cur || Sheet.cur.data !== d) return;
     const op = enqueue({ op: 'sale', model: m.id, size: d.size, price: Math.round(d.price), pay: d.pay });
     closeSheet();
     toast(t('sold_toast', { name: m.name, size: d.size, sum: money(d.price) }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
@@ -518,8 +552,10 @@ Object.assign(ACTS, {
   },
   'intake-new'() {
     const s = App.state;
-    const spot = (s.spots || []).find(x => x.id === (s.spot || App.me.spot)) || {};
-    const d = { model: '', newModel: { name: '', color: '', sizeFrom: spot.sizeFrom || '', sizeTo: spot.sizeTo || '', price: '', cost: '' }, pattern: {}, boxes: 1, initial: false, photo: '', spot: s.spot || App.me.spot || (s.spots && s.spots[0] && s.spots[0].id) };
+    // владелец: точка — выбранная сверху (или первая); размеры по умолчанию — как на этой точке
+    const spId = s.spot || App.me.spot || App.ui.spot || (s.spots && s.spots[0] && s.spots[0].id) || '';
+    const spot = (s.spots || []).find(x => x.id === spId) || {};
+    const d = { model: '', newModel: { name: '', color: '', sizeFrom: spot.sizeFrom || '', sizeTo: spot.sizeTo || '', price: '', cost: '' }, pattern: {}, boxes: 1, initial: false, photo: '', spot: spId };
     sizesBetween(d.newModel.sizeFrom, d.newModel.sizeTo).forEach(z => { d.pattern[z] = 1; });
     Sheet.open('intake', d);
   },
@@ -547,14 +583,15 @@ Object.assign(ACTS, {
   'pat-extra'() { Sheet.cur.data.extraOpen = true; Sheet.refresh(); const el = document.getElementById('extra-size'); if (el) el.focus(); },
   'pat-extra-add'() {
     const d = Sheet.cur.data;
-    const z = String(d.extraVal || '').trim().replace(',', '.').toUpperCase();
+    const z = String(d.extraVal || '').trim().replace(',', '.').replace(/^(\d{1,2})\.0$/, '$1').toUpperCase();
     if (!/^[0-9A-ZА-ЯЁ\-\/.]{1,6}$/.test(z)) { toast(t('bad_size'), { bad: true }); return; }
     d.extra = (d.extra || []).concat([z]); d.pattern[z] = d.pattern[z] || 1; d.extraOpen = false; d.extraVal = '';
     Sheet.refresh();
   },
   boxes(el) { const d = Sheet.cur.data; d.boxes = Math.max(1, Math.min(99, (Number(d.boxes) || 1) + Number(el.dataset.d))); Sheet.refresh(); },
-  'intake-go'() {
+  'intake-go'(el) {
     const d = Sheet.cur.data;
+    const next = !!(el && el.dataset && el.dataset.next);
     const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0);
     const boxes = Math.max(1, Number(d.boxes) || 1);
     if (!perBox) { toast(t('intake_empty'), { bad: true }); return; }
@@ -567,15 +604,23 @@ Object.assign(ACTS, {
     else {
       const nm = d.newModel;
       if (!(nm.name || '').trim()) { toast(t('need_name'), { bad: true }); document.getElementById('nm-name') && document.getElementById('nm-name').focus(); return; }
-      if (!(Number(nm.price) > 0) && !(App.me.role === 'owner')) { toast(t('need_price'), { bad: true }); document.getElementById('nm-price') && document.getElementById('nm-price').focus(); return; }
+      if (!(digits(nm.price) > 0) && !(App.me.role === 'owner')) { toast(t('need_price'), { bad: true }); document.getElementById('nm-price') && document.getElementById('nm-price').focus(); return; }
       op.tempId = 'new-' + uuid().slice(0, 8);
-      op.newModel = { name: nm.name.trim(), color: (nm.color || '').trim(), sizeFrom: nm.sizeFrom, sizeTo: nm.sizeTo, price: Number(nm.price) || '', cost: Number(nm.cost) || '' };
+      op.newModel = { name: nm.name.trim(), color: (nm.color || '').trim(), sizeFrom: nm.sizeFrom, sizeTo: nm.sizeTo, price: digits(nm.price) || '', cost: digits(nm.cost) || '' };
       if (d.photo) { op.newModel.photo = d.photo; Photos.set(op.tempId, d.photo); }
       name = op.newModel.name;
     }
     enqueue(op);
-    closeSheet();
     toast(t('intake_done', { name, n: pairs(perBox * boxes) }));
+    if (next && !d.model) {
+      // следующая модель: то же окно, тот же диапазон размеров, точка и «уже было на точке»
+      const nm = d.newModel, pat = {};
+      sizesBetween(nm.sizeFrom, nm.sizeTo).forEach(z => { pat[z] = 1; });
+      Sheet.cur.data = { model: '', newModel: { name: '', color: '', sizeFrom: nm.sizeFrom, sizeTo: nm.sizeTo, price: '', cost: '' }, pattern: pat, boxes: 1, initial: d.initial, photo: '', spot: d.spot };
+      Sheet.refresh(true);
+      return;
+    }
+    closeSheet();
   },
   'install-open'() { Sheet.open('install'); },
 });
@@ -585,13 +630,11 @@ Object.assign(INPUTS, {
   iq(el) { App.ui.iq = el.value; const g = document.getElementById('igrid'); if (g) g.innerHTML = Seller.intakeList(App.state, el.value); },
   rq(el) {
     const d = Sheet.cur.data; d.q = el.value;
-    const s = App.state, q = el.value.toLowerCase();
-    const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat((s.recent || []).filter(x => !x.status && !x.pending)).filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
-    document.getElementById('rlist').innerHTML = returnList(list);
+    document.getElementById('rlist').innerHTML = returnList(returnable(App.state, el.value));
   },
   'sale-price'(el) {
-    const d = Sheet.cur.data; d.price = Number(el.value.replace(/\D/g, '')) || 0;
-    const m = findModel(d.model);
+    const d = Sheet.cur.data; d.price = digits(el.value);
+    const m = findModel(d.model) || d.m;
     document.getElementById('price-warn').innerHTML = m ? priceWarn(m, d.price) : '';
     document.getElementById('sale-go').outerHTML = saleButton(d);
   },
@@ -634,7 +677,16 @@ Object.assign(INPUTS, {
     catch (e) { toast(t('photo_fail'), { bad: true }); }
   },
   'intake-initial'(el) { Sheet.cur.data.initial = el.checked; },
-  'intake-spot'(el) { Sheet.cur.data.spot = el.value; },
+  'intake-spot'(el) {
+    const d = Sheet.cur.data; d.spot = el.value;
+    // новая модель без размеров — берём размеры точки (женская 36–41, мужская 40–45)
+    const sp = (App.state.spots || []).find(x => x.id === el.value);
+    if (d.newModel && !d.newModel.sizeFrom && !d.newModel.sizeTo && sp && sp.sizeFrom) {
+      d.newModel.sizeFrom = sp.sizeFrom; d.newModel.sizeTo = sp.sizeTo;
+      if (!Object.keys(d.pattern).length) sizesBetween(sp.sizeFrom, sp.sizeTo).forEach(z => { d.pattern[z] = 1; });
+      Sheet.refresh();
+    }
+  },
 });
 
 // Отмена продажи. Ещё не ушла — просто убираем с телефона. Уже в пути или записана —

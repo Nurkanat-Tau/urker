@@ -80,7 +80,7 @@ const Owner = {
     const out = [];
     const unchecked = s.intakes.filter(p => !p.checked && this.inSpot(p));
     if (unchecked.length) out.push({ n: unchecked.length, text: t('att_intakes', { n: unchecked.length }), act: 'goto-log', v: 'intakes' });
-    const unconf = s.cash.filter(c => c.kind === 'handover' && !c.confirmed && this.inSpot(c));
+    const unconf = s.cash.filter(c => c.kind === 'handover' && !c.confirmed && c.status !== 'rejected' && this.inSpot(c));
     if (unconf.length) out.push({ n: unconf.length, text: t('att_cash', { n: unconf.length, sum: money(unconf.reduce((a, c) => a + c.amount, 0)) }), act: 'goto-log', v: 'cash' });
     const exp = s.cash.filter(c => c.kind === 'expense' && c.status === 'pending' && this.inSpot(c));
     if (exp.length) out.push({ n: exp.length, text: t('att_expenses', { n: exp.length, sum: money(exp.reduce((a, c) => a + c.amount, 0)) }), act: 'goto-log', v: 'cash' });
@@ -91,7 +91,9 @@ const Owner = {
     });
     // отмены и возвраты продавцов за 2 дня — так из кассы чаще всего «уходят» деньги
     const since = Date.now() - 2 * DAY;
-    const undo = s.sales.filter(x => x.ts >= since && this.inSpot(x) && x.userId !== App.me.id && (x.qty < 0 || (/^Отмен/.test(x.status) && x.status !== 'Отменена: ' + App.me.name)));
+    const undoSrc = s.undo2 || s.sales;
+    const undo = undoSrc.filter(x => x.ts >= since && this.inSpot(x) && x.userId !== App.me.id && !(x.by && x.by === App.me.name) &&
+      (x.qty < 0 || (/^Отмен/.test(x.status) && x.status !== 'Отменена: ' + App.me.name)));
     if (undo.length) out.push({ n: 0, text: t('att_undo', { n: undo.length, sum: money(undo.reduce((a, x) => a + Math.abs(x.price || 0), 0)) }), act: 'goto-undo' });
     if (s.security && s.security.locked) out.push({ n: 1, text: t('att_locked'), act: 'goto-more' });
     else if (s.security && s.security.failsToday >= 5) out.push({ n: 0, text: t('att_fails', { n: s.security.failsToday }), act: 'goto-more' });
@@ -163,7 +165,7 @@ const Owner = {
 
   moneyCard(sp, r) {
     const s = App.state;
-    let kaspi = 0, cash = 0, exp = 0, handed = 0, conf = 0;
+    let kaspi = 0, cash = 0, exp = 0, handed = 0, conf = 0, handedKaspi = 0;
     s.sales.forEach(x => {
       const d = dayOf(x.ts);
       if (x.spot !== sp.id || d < r.from || d > r.to || /^Отмен/.test(x.status)) return;
@@ -173,7 +175,7 @@ const Owner = {
       const d = dayOf(c.ts);
       if (c.spot !== sp.id || d < r.from || d > r.to) return;
       if (c.kind === 'expense' && c.status !== 'rejected') exp += c.amount;
-      else if (c.kind === 'handover') { handed += c.amount; if (c.confirmed) conf += c.amount; }
+      else if (c.kind === 'handover' && c.status !== 'rejected') { handed += c.amount; if (c.confirmed) conf += c.amount; if (c.how === 'kaspi') handedKaspi += c.amount; }
     });
     const b = (s.balances || {})[sp.id] || { balance: 0, unconfirmed: 0, pendingExp: 0 };
     const lc = b.lastCount;
@@ -186,7 +188,9 @@ const Owner = {
       '<div class="kv"><span>' + h(t('m_kaspi')) + '<br><span class="muted small">' + h(t('m_kaspi_hint')) + '</span></span><b class="num">' + money(kaspi) + '</b></div>' +
       '<div class="kv"><span>' + h(t('m_cash')) + '</span><b class="num">' + money(cash) + '</b></div>' +
       '<div class="kv"><span>' + h(t('m_expenses')) + '</span><b class="num">' + money(-exp) + '</b></div>' +
-      '<div class="kv"><span>' + h(t('m_handed')) + (handed !== conf ? '<br><span class="muted small">' + h(t('m_confirmed', { sum: money(conf) })) + '</span>' : '') + '</span><b class="num">' + money(handed) + '</b></div></div>';
+      '<div class="kv"><span>' + h(t('m_handed')) + (handed !== conf ? '<br><span class="muted small">' + h(t('m_confirmed', { sum: money(conf) })) + '</span>' : '') +
+        (handedKaspi ? '<br><span class="muted small">' + h(t('kaspi_handed', { sum: money(handedKaspi) })) + '</span>' : '') + '</span><b class="num">' + money(handed) + '</b></div>' +
+      (kaspi && handedKaspi ? '<div class="kv total"><span>' + h(t('kaspi_total')) + '</span><b class="num">' + money(kaspi + handedKaspi) + '</b></div>' : '') + '</div>';
   },
 
   dayChart(r) {
@@ -292,6 +296,14 @@ const Owner = {
 
   sold14(modelId) {
     const s = App.state, since = Date.now() - 14 * DAY, by = {}; let n = 0;
+    if (s.sold14) {
+      Object.keys(s.sold14).forEach(sp => {
+        if (!this.inSpot({ spot: sp })) return;
+        const z = s.sold14[sp][modelId] || {};
+        Object.keys(z).forEach(k => { by[k] = (by[k] || 0) + z[k]; n += z[k]; });
+      });
+      return { n, by };
+    }
     s.sales.forEach(x => {
       if (x.model !== modelId || x.ts < since || /^Отмен/.test(x.status) || !this.inSpot(x)) return;
       n += x.qty; by[x.size] = (by[x.size] || 0) + x.qty;
@@ -305,7 +317,7 @@ const Owner = {
       const sold = this.sold14(m.id), st = this.stockOf(m.id);
       const sizes = Array.from(new Set(Object.keys(sold.by).concat(Object.keys(m.pattern || {}), sizesBetween(m.sizeFrom, m.sizeTo)))).sort(sizeSort);
       const out = sizes.filter(z => (st[z] || 0) <= 0);
-      const dem = (s.demand || []).filter(d => d.model === m.id && Date.now() - d.ts < 14 * DAY).length;
+      const dem = (s.demand14 || s.demand || []).filter(d => d.model === m.id && this.inSpot(d) && Date.now() - d.ts < 14 * DAY).length;
       return { m, sold, st, sizes, out, dem, left: Object.values(st).reduce((a, b) => a + Math.max(0, b), 0) };
     }).filter(x => x.sold.n > 0 || x.dem > 0)
       .sort((a, b) => (b.sold.n + b.dem) / Math.max(1, b.left) - (a.sold.n + a.dem) / Math.max(1, a.left));
@@ -326,15 +338,23 @@ const Owner = {
   buyText() {
     const s = App.state;
     const lines = [];
+    const dem14 = (s.demand14 || s.demand || []).filter(d => this.inSpot(d) && Date.now() - d.ts < 14 * DAY);
     s.models.filter(m => this.inSpot(m)).forEach(m => {
       const sold = this.sold14(m.id), st = this.stockOf(m.id);
-      if (!sold.n) return;
-      const sizes = Array.from(new Set(Object.keys(sold.by).concat(Object.keys(m.pattern || {})))).sort(sizeSort);
+      const asked = dem14.filter(d => d.model === m.id);
+      if (!sold.n && !asked.length) return;
+      const askedSizes = asked.map(d => String(d.size)).filter(Boolean);
+      const sizes = Array.from(new Set(Object.keys(sold.by).concat(Object.keys(m.pattern || {}), askedSizes))).sort(sizeSort);
       const out = sizes.filter(z => (st[z] || 0) <= 0);
       const left = Object.values(st).reduce((a, b) => a + Math.max(0, b), 0);
-      if (!out.length && left > sold.n) return;
-      lines.push({ n: sold.n, text: '• ' + m.name + (m.color ? ' ' + m.color : '') + ' — ' + (left <= 0 ? t('buy_line_all') : out.length ? t('buy_line_out', { sizes: out.join(', ') }) : t('buy_line_low', { n: left })) + ' (' + t('buy_line_sold', { n: sold.n }) + ')' });
+      if (!out.length && left > sold.n && !asked.length) return;
+      lines.push({ n: sold.n + asked.length, text: '• ' + m.name + (m.color ? ' ' + m.color : '') + ' — ' + (left <= 0 ? t('buy_line_all') : out.length ? t('buy_line_out', { sizes: out.join(', ') }) : t('buy_line_low', { n: left })) +
+        ' (' + [sold.n ? t('buy_line_sold', { n: sold.n }) : '', asked.length ? t('asked_n', { n: asked.length }) : ''].filter(Boolean).join(', ') + ')' });
     });
+    // спросили то, чего вообще нет в списке моделей
+    const notes = {};
+    dem14.filter(d => !d.model && d.note).forEach(d => { const k = norm(d.note).trim(); notes[k] = notes[k] || { label: d.note, n: 0 }; notes[k].n++; });
+    Object.values(notes).forEach(x => lines.push({ n: x.n, text: '• ' + x.label + ' (' + t('asked_n', { n: x.n }) + ')' }));
     lines.sort((a, b) => b.n - a.n);
     return t('buy_head', { date: dateLabel(today()) }) + '\n' + (lines.map(l => l.text).join('\n') || t('buy_empty'));
   },
@@ -432,7 +452,9 @@ const Owner = {
     let acts = '';
     const btn = (s, label, cls) => '<button class="btn small' + (cls ? ' ' + cls : '') + '" data-act="cash-confirm" data-id="' + h(c.id) + '" data-s="' + s + '">' + label + '</button>';
     if (String(c.id).indexOf('q:') === 0) right = '<span class="tag warn">' + h(t('not_sent')) + '</span>';
-    else if (c.kind === 'handover') right = c.confirmed ? btn('undo', icon('check') + h(t('received')), 'link') : btn('ok', h(t('confirm_received')), 'primary');
+    else if (c.kind === 'handover' && c.status === 'rejected') right = btn('undo', h(t('rejected')), 'link');
+    else if (c.kind === 'handover' && c.confirmed) right = btn('undo', icon('check') + h(t('received')), 'link');
+    else if (c.kind === 'handover') acts = '<div class="acts">' + btn('reject', h(t('reject'))) + btn('ok', h(t('confirm_received')), 'primary') + '</div>';
     else if (c.kind === 'expense' && c.status === 'pending') acts = '<div class="acts">' + btn('reject', h(t('reject'))) + btn('ok', h(t('approve')), 'primary') + '</div>';
     else if (c.kind === 'expense') right = btn('undo', h(c.status === 'rejected' ? t('rejected') : t('approved')), 'link');
     else if (c.kind === 'count') right = c.diff ? '<span class="tag ' + (c.diff < 0 ? 'bad' : 'warn') + '">' + h(signedMoney(c.diff)) + '</span>' : '<span class="tag ok">' + h(t('count_match')) + '</span>';
@@ -448,7 +470,7 @@ const Owner = {
     let tag = cancelled ? '<span class="tag">' + h(t('cancelled')) + '</span>' : x.qty < 0 ? '<span class="tag warn">' + h(t('return_word')) + '</span>' : /^Возврат/.test(x.status) ? '<span class="tag warn">' + h(t('returned')) + '</span>' :
       below ? '<span class="tag bad">' + h(t('below_min_tag')) + '</span>' : diff ? '<span class="tag">' + (diff > 0 ? '+' : '') + money(diff) + '</span>' : '';
     return '<button class="item' + (cancelled ? ' cancelled' : '') + '" data-act="osale-open" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
-      '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(x.user) + ', ' + h(t('pay_' + x.pay)) + (App.ui.spot ? '' : ', ' + h(this.spotName(x.spot))) + '</div>' +
+      '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(x.user) + (x.by && x.by !== x.user ? ' (' + h(t('by_who', { name: x.by })) + ')' : '') + ', ' + h(t('pay_' + x.pay)) + (App.ui.spot ? '' : ', ' + h(this.spotName(x.spot))) + '</div>' +
       (x.late ? '<div class="s warn-text">' + h(t('late_saved')) + '</div>' : '') + '</div>' +
       '<div class="r"><b class="num">' + money(x.sum) + '</b><br>' + tag + '</div></button>';
   },
@@ -491,7 +513,15 @@ const Owner = {
       }
       else if (op.op === 'revoke') { s.sessions = (s.sessions || []).filter(x => op.session ? x.id !== op.session : (x.person !== op.person || x.current)); }
       else if (op.op === 'check') { const p = s.intakes.find(x => x.id === op.intake); if (p) { p.checked = 'да'; if (op.sizes) { p.sizes = op.sizes; p.pairs = Object.values(op.sizes).reduce((a, b) => a + b, 0); } } }
-      else if (op.op === 'model') { const m = s.models.find(x => x.id === op.model); if (m) Object.keys(op.fields).forEach(k => { if (k !== 'photo') m[k] = op.fields[k]; }); }
+      else if (op.op === 'model') {
+        const m = s.models.find(x => x.id === op.model);
+        if (m && op.fields.spot && op.fields.spot !== m.spot && s.stock[m.spot] && s.stock[m.spot][m.id]) {
+          const to = s.stock[op.fields.spot] = s.stock[op.fields.spot] || {}, from = s.stock[m.spot][m.id], dst = to[m.id] = to[m.id] || {};
+          Object.keys(from).forEach(z => { dst[z] = (dst[z] || 0) + from[z]; });
+          delete s.stock[m.spot][m.id];
+        }
+        if (m) Object.keys(op.fields).forEach(k => { if (k !== 'photo') m[k] = op.fields[k]; });
+      }
       else if (op.op === 'cancel') { const x = s.sales.find(y => y.id === op.sale); if (x) x.status = 'Отменена: ' + App.me.name; }
       else if (op.op === 'person') {
         const data = Object.assign({}, op.person); delete data.pin;
@@ -504,7 +534,7 @@ const Owner = {
         const x = s.sales.find(y => y.id === op.sale);
         if (x && !x.status) {
           x.status = 'Возврат';
-          s.sales.unshift(Object.assign({}, x, { id: 'q:' + op.id, ts: op.ts, qty: -1, price: op.price || x.price, sum: -(op.price || x.price), pay: op.pay || x.pay, status: '', ref: x.id, user: App.me.name, userId: App.me.id }));
+          s.sales.unshift(Object.assign({}, x, { id: 'q:' + op.id, ts: op.ts, qty: -1, price: op.price || x.price, sum: -(op.price || x.price), pay: op.pay || x.pay, status: '', ref: x.id, by: App.me.name, pending: true }));
         }
       }
       else if (op.op === 'count') {
@@ -595,6 +625,7 @@ SHEETS.model = function (d) {
     '<div class="row">' + '<div class="grow">' + field('sizeFrom', t('size_from'), 'decimal') + '</div><div class="grow">' + field('sizeTo', t('size_to'), 'decimal') + '</div></div>' +
     '<div class="row"><div class="grow">' + field('price', t('rec_price'), 'numeric') + '</div><div class="grow">' + field('minPrice', t('min_price'), 'numeric') + '</div></div>' +
     field('cost', t('cost_label_owner'), 'numeric') +
+    (m.cost && f.cost !== '' && digits(f.cost) !== m.cost ? '<label class="row" style="gap:12px;min-height:44px;margin:-6px 0 8px"><input type="checkbox" data-change="mf-fixpast" ' + (d.fixPast ? 'checked' : '') + ' style="width:22px;height:22px"><span class="small">' + h(t('fix_past_cost')) + '</span></label>' : '') +
     (f.cost && f.price ? '<p class="muted small" style="margin-top:-8px">' + h(t('markup', { sum: money(f.price - f.cost), p: Math.round((f.price - f.cost) / f.price * 100) })) + '</p>' : '') +
     '<label class="row" style="gap:12px;min-height:44px;margin-bottom:8px"><input type="checkbox" data-change="mf-active" ' + (f.active ? 'checked' : '') + ' style="width:22px;height:22px"><span>' + h(t('model_active')) + '<br><span class="muted small">' + h(t('model_active_hint')) + '</span></span></label>';
   const sales = s.sales.filter(x => x.model === m.id).sort((a, b) => b.ts - a.ts).slice(0, 15);
@@ -644,6 +675,7 @@ SHEETS.osale = function (d) {
     '<div class="kv"><span>' + h(t('when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
     '<div class="kv"><span>' + h(t('spot')) + '</span><b>' + h(Owner.spotName(x.spot)) + '</b></div>' +
     '<div class="kv"><span>' + h(t('seller')) + '</span><b>' + h(x.user) + '</b></div>' +
+    (x.by && x.by !== x.user ? '<div class="kv"><span>' + h(t('done_by')) + '</span><b>' + h(x.by) + '</b></div>' : '') +
     '<div class="kv"><span>' + h(t('size')) + '</span><b>' + h(x.size) + '</b></div>' +
     '<div class="kv"><span>' + h(t('rec_price')) + '</span><b class="num">' + money(x.rec) + '</b></div>' +
     '<div class="kv"><span>' + h(x.qty < 0 ? t('refunded') : t('price')) + '</span><b class="num">' + money(Math.abs(x.sum)) + '</b></div>' +
@@ -734,11 +766,13 @@ Object.assign(ACTS, {
     const d = Sheet.cur.data, f = d.f, m = Owner.model(d.id);
     const fields = {};
     ['name', 'color', 'sizeFrom', 'sizeTo'].forEach(k => { if (String(f[k] || '') !== String(m[k] || '')) fields[k] = f[k]; });
-    ['price', 'minPrice', 'cost'].forEach(k => { const v = f[k] === '' ? '' : Number(String(f[k]).replace(/\s/g, '')) || ''; if (String(v) !== String(m[k] || '')) fields[k] = v; });
+    ['price', 'minPrice', 'cost'].forEach(k => { const v = f[k] === '' ? '' : digits(f[k]) || ''; if (String(v) !== String(m[k] || '')) fields[k] = v; });
     if (f.active !== m.active) fields.active = f.active;
     if (d.photo) fields.photo = d.photo;
     if (!Object.keys(fields).length) { closeSheet(); return; }
-    enqueue({ op: 'model', model: m.id, fields });
+    const op = { op: 'model', model: m.id, fields };
+    if ('cost' in fields && d.fixPast) op.fixPast = true;
+    enqueue(op);
     closeSheet(); toast(t('saved'));
   },
   'model-intake'(el) {
@@ -775,7 +809,13 @@ Object.assign(ACTS, {
     enqueue(op);
     closeSheet(); toast(t('checked_done'));
   },
-  'cash-confirm'(el) { enqueue({ op: 'confirm', cash: el.dataset.id, status: el.dataset.s || 'ok' }); },
+  async 'cash-confirm'(el) {
+    const st = el.dataset.s || 'ok', c = App.state.cash.find(x => x.id === el.dataset.id);
+    if (st === 'undo' && !(await ask(t('undo_decision_q'), t('ok')))) return;
+    if (st === 'reject' && c && c.kind === 'handover' && !(await ask(t('handover_reject_q', { sum: money(c.amount), name: c.user }), t('reject'), { danger: true }))) return;
+    enqueue({ op: 'confirm', cash: el.dataset.id, status: st });
+    if (st === 'reject' && c && c.kind === 'handover') toast(t('handover_rejected'));
+  },
   'owner-cash'(el) { Sheet.open('ownerCash', { kind: el.dataset.v, spot: App.ui.spot || App.state.spots[0].id, amount: '', how: 'kaspi', note: '' }); },
   'oc-how'(el) { Sheet.cur.data.how = el.dataset.v; Sheet.refresh(); },
   'oc-go'() {
@@ -798,7 +838,11 @@ Object.assign(ACTS, {
     const p = el.dataset.id ? App.state.people.find(x => x.id === el.dataset.id) : { role: 'seller', spot: App.state.spots[0] && App.state.spots[0].id, active: true };
     Sheet.open('person', { p: Object.assign({}, p), pin: '' });
   },
-  'pf-role'(el) { Sheet.cur.data.p.role = el.dataset.v; Sheet.refresh(); },
+  'pf-role'(el) {
+    const p = Sheet.cur.data.p; p.role = el.dataset.v;
+    if (p.role === 'seller' && !p.spot && App.state.spots[0]) p.spot = App.state.spots[0].id;
+    Sheet.refresh();
+  },
   'person-save'() {
     const d = Sheet.cur.data, p = d.p;
     const pin = String(d.pin || '').replace(/\D/g, '');
@@ -852,9 +896,10 @@ Object.assign(ACTS, {
 });
 
 Object.assign(INPUTS, {
-  sq(el) { App.ui.sq = el.value; const box = document.getElementById('slist'); if (box) { const q = el.value.toLowerCase(); box.innerHTML = Owner.modelCards(App.state.models.filter(m => Owner.inSpot(m) && (!q || (m.name + ' ' + m.color + ' ' + m.id).toLowerCase().includes(q)))); } },
+  sq(el) { App.ui.sq = el.value; const box = document.getElementById('slist'); if (box) box.innerHTML = Owner.modelCards(App.state.models.filter(m => Owner.inSpot(m) && textMatch(m.name + ' ' + m.color + ' ' + m.id, el.value))); },
   mf(el) { Sheet.cur.data.f[el.dataset.k] = el.value; },
   'mf-active'(el) { Sheet.cur.data.f.active = el.checked; },
+  'mf-fixpast'(el) { Sheet.cur.data.fixPast = el.checked; },
   async 'model-photo'(el) {
     const f = el.files && el.files[0]; if (!f) return;
     try { const data = await compressPhoto(f); Sheet.cur.data.photo = data; Photos.set(Sheet.cur.data.id, data); Sheet.refresh(); }

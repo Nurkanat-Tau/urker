@@ -306,3 +306,15 @@ textarea.input { min-height: 80px; resize: vertical; }
 textarea.input { width: 100%; min-height: 160px; resize: vertical; font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .dots.busy span.on { animation: none; opacity: .6; } }
 .warn-text { color: var(--warn); }
+
+/* ── 2.1 ───────────────────────────────────────────────── */
+/* вход и открытое окно: сообщения сверху — не закрывают цифры PIN и кнопки оплаты */
+body.on-login #toast, body.has-sheet #toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 12px; }
+.keypad, .keypad button, .sizes, .seg, .stepper button { touch-action: manipulation; }
+/* низкий экран (маленький телефон, открытая клавиатура): кнопки PIN компактнее, всё помещается */
+@media (max-height: 640px) {
+  .login { gap: 10px; }
+  .login .logo { width: 44px; height: 44px; }
+  .keypad { gap: 8px; }
+  .keypad button, .keypad > span { height: 56px; }
+}

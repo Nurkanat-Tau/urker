@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.1.0';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -104,7 +104,15 @@ function money(n, noSign) {
   return (v < 0 ? '−' : '') + s + (noSign ? '' : ' ₸');
 }
 function signedMoney(n) { return (n > 0 ? '+' : '') + money(n); }
-function digits(v) { return Number(String(v == null ? '' : v).replace(/\D/g, '')) || 0; }
+function digits(v) { return Number(String(v == null ? '' : v).replace(/\s/g, '').replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '')) || 0; }
+// поиск: без регистра, «ё» = «е», каждое слово отдельно (порядок слов не важен)
+function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е'); }
+function textMatch(hay, q) {
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  hay = norm(hay);
+  return words.every(w => hay.includes(w));
+}
 
 function plural(n, forms) { // forms: [1, 2-4, 5+] — для русского; в казахском одна форма
   n = Math.abs(n) % 100; const n1 = n % 10;
@@ -139,8 +147,8 @@ function agoLabel(ts) {
 function sizeSort(a, b) { return (Number(a) - Number(b)) || String(a).localeCompare(String(b)); }
 function sizesBetween(from, to) {
   const a = Number(from), b = Number(to), out = [];
-  if (!isFinite(a) || !isFinite(b) || b < a || b - a > 30) return out;
-  for (let s = a; s <= b; s++) out.push(String(s));
+  if (!isFinite(a) || !isFinite(b) || !a || b < a || b - a > 30) return out;
+  for (let s = Math.ceil(a); s <= b; s++) out.push(String(s));
   return out;
 }
 function uuid() {
@@ -233,7 +241,32 @@ const Photos = {
 };
 
 // Сжать фото с камеры до маленькой картинки (≈15 КБ), чтобы оно влезло в ячейку таблицы.
-function compressPhoto(file) {
+async function compressPhoto(file) {
+  if (!file || (file.type && !/^image\//.test(file.type))) throw new Error('img');
+  if (window.createImageBitmap) {
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const out = shrinkPhoto(bmp, bmp.width, bmp.height);
+      if (bmp.close) bmp.close();
+      if (out) return out;
+    } catch (e) { /* старый браузер — ниже через <img> */ }
+  }
+  return compressPhotoImg(file);
+}
+function shrinkPhoto(src, W, H) {
+  let side = 360, q = 0.72, out = '';
+  for (let i = 0; i < 6; i++) {
+    const k = Math.min(1, side / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = hh;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); g.drawImage(src, 0, 0, w, hh);
+    out = c.toDataURL('image/jpeg', q);
+    if (out.length < 40000) return out;
+    side = Math.round(side * 0.82); q = Math.max(0.5, q - 0.06);
+  }
+  return out.length < 45000 ? out : '';
+}
+function compressPhotoImg(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -304,6 +337,8 @@ async function doSync() {
   if (Q.fresh()) { recompute(); render(); }
   const ops = App.queue.slice(0, BATCH);
   ops.forEach(op => App.sending.add(op.id));
+  // ответ может потеряться, а запись — остаться на сервере: такую операцию отменяем только через сервер
+  if (ops.some(op => !op.sent)) { ops.forEach(op => { op.sent = 1; }); Q.save(); }
   const prevNet = App.net;
   App.net = 'sending'; renderNet();
   let changed = false;
@@ -317,11 +352,14 @@ async function doSync() {
       App.net = 'error'; App.netErr = j.err || '';
       if (j.err === 'busy') { clearTimeout(busyTimer); busyTimer = setTimeout(sync, 4000 + Math.random() * 3000); }
     } else {
+      const n0 = App.queue.length;
       if (handleResults(ops, j.results || [])) changed = true;
+      const moved = App.queue.length < n0;
       if (j.me) { App.me = Object.assign({}, App.me, j.me); LS.set('ss-me', App.me); }
       if (j.state) changed = setServer(j.state) || changed;
       App.net = 'ok'; App.netErr = ''; App.lastOk = Date.now(); LS.set('ss-last-ok', App.lastOk);
-      if (App.queue.length && ops.length === BATCH) syncAgain = true;
+      // следующая пачка — сразу, но только если эта продвинулась (иначе — по таймеру, без бесконечного круга)
+      if (App.queue.length && ops.length === BATCH && moved) syncAgain = true;
     }
   } catch (e) {
     if (App.token !== token || !App.me || App.me.id !== me) return; // вход сменился — этот ответ уже не нужен
@@ -349,13 +387,18 @@ function handleResults(ops, results) {
       if (r.ref) App.refs[op.id] = String(r.ref).split(' ')[0];
       if (r.model && op.tempId) {
         App.queue.forEach(q => { if (q.model === op.tempId) q.model = r.model; });
+        App.failed.forEach(x => { if (x.op && x.op.model === op.tempId) x.op.model = r.model; });
         if (App.ui.model === op.tempId) App.ui.model = r.model;
+        if (Sheet.cur && Sheet.cur.data) {
+          if (Sheet.cur.data.model === op.tempId) Sheet.cur.data.model = r.model;
+          if (Sheet.cur.data.id === op.tempId) Sheet.cur.data.id = r.model;
+        }
         const ph = Photos.mem.get(op.tempId);
         if (ph) { Photos.mem.set(r.model, ph); Photos.toCache(r.model, ph); }
       }
     } else if (r.fatal) {
       drop.add(op.id);
-      errors.push({ op, err: r.err, at: Date.now() });
+      errors.push({ op: noPin(op), err: r.err, at: Date.now() });
     } else {
       // сбой на сервере: операция остаётся в очереди и уйдёт со следующей попыткой — ничего не теряем
       const q = App.queue.find(x => x.id === op.id);
@@ -375,6 +418,12 @@ function handleResults(ops, results) {
     toast(t('err_rejected', { n: errors.length, why: errText(errors[0].err) }), { bad: true, ms: 9000, action: t('details'), fn: () => Sheet.open('net') });
   }
   return true;
+}
+
+// PIN в списке «не записалось» не храним
+function noPin(op) {
+  if (!op || !op.person || !op.person.pin) return op;
+  const c = clone(op); delete c.person.pin; c.pinDropped = 1; return c;
 }
 
 function stateKey(state) {
@@ -407,10 +456,11 @@ function enqueue(op) {
 }
 
 // Убрать ещё не отправленную операцию. Если она уже в пути — вернуть false.
-function unqueue(opId) {
+function unqueue(opId, force) {
   if (App.sending.has(opId)) return false;
   const i = App.queue.findIndex(q => q.id === opId);
   if (i < 0) return false;
+  if (App.queue[i].sent && !force) return false; // уже уходила на сервер — могла записаться
   App.queue.splice(i, 1);
   Q.save(); recompute(); render();
   return true;
@@ -435,8 +485,15 @@ function deviceLabel() {
 }
 
 async function login(pin) {
-  const j = await post({ a: 'login', pin, device: deviceLabel() });
+  let j;
+  if (App.token && App.locked && App.me) {
+    j = await post({ a: 'unlock', t: App.token, pin, device: deviceLabel() });
+    if (!j.ok && j.err === 'auth') { endSession(); return { ok: false, err: 'unlock_auth' }; }
+    if (!j.ok && j.err === 'unknown_action') j = await post({ a: 'login', pin, device: deviceLabel() }); // старый сервер
+  } else j = await post({ a: 'login', pin, device: deviceLabel() });
   if (!j.ok) return j;
+  savePinCheck(j.me && j.me.id, pin);
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
   const prev = App.me;
   const oldToken = App.token;
   App.token = j.token; App.me = j.me;
@@ -453,6 +510,28 @@ async function login(pin) {
   if (syncing) { if (syncCtl) syncCtl.abort(); try { await syncing; } catch (e) {} }
   sync(); // не ждём: экран открывается сразу, данные подтянутся
   return j;
+}
+
+async function pinCheckHash(pin, salt) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 120000 }, key, 256);
+  return Array.from(new Uint8Array(bits), b => b.toString(16).padStart(2, '0')).join('');
+}
+async function savePinCheck(id, pin) {
+  try {
+    if (!id || !(window.crypto && crypto.subtle)) return;
+    const salt = uuid();
+    LS.set('ss-pinv:' + id, { salt, hash: await pinCheckHash(pin, salt), tries: 0 });
+  } catch (e) {}
+}
+async function offlineUnlock(pin) {
+  if (!App.me || !App.token || !(window.crypto && crypto.subtle)) return null;
+  const key = 'ss-pinv:' + App.me.id, v = LS.get(key, null);
+  if (!v || !v.salt || (v.tries || 0) >= 5) return null;
+  if (await pinCheckHash(pin, v.salt) === v.hash) { v.tries = 0; LS.set(key, v); return true; }
+  v.tries = (v.tries || 0) + 1; LS.set(key, v);
+  return false;
 }
 
 // Старая версия (1.x) хранила одну очередь на телефон. Переносим её первому, кто войдёт, —
@@ -487,6 +566,7 @@ function sessionEnded() {
 
 function endSession() {
   Q.save(); // очередь остаётся на телефоне и уйдёт при следующем входе этого человека
+  if (App.me) LS.del('ss-pinv:' + App.me.id);
   App.token = ''; App.me = null; App.server = null; App.serverKey = ''; App.state = null; App.locked = false;
   App.queue = []; App.failed = []; App.tab = null; App.ui = {};
   ['ss-token', 'ss-me', 'ss-state', 'ss-refs'].forEach(LS.del);
@@ -502,8 +582,9 @@ function markActive(force) {
 }
 function checkLock() {
   if (!App.token || !App.me || App.locked) return;
-  if (Date.now() - App.active > LOCK_AFTER[App.me.role]) {
-    App.locked = true; pinBuf = ''; App.ui.pinMsg = '';
+  // часы телефона перевели назад — тоже спрашиваем PIN (иначе блокировка не наступит никогда)
+  if (Date.now() - App.active > LOCK_AFTER[App.me.role] || App.active > Date.now() + 5 * 60000) {
+    App.locked = true; App.lockedAt = Date.now(); pinBuf = ''; App.ui.pinMsg = '';
     closeSheet(true);
     render();
   }
@@ -515,7 +596,9 @@ function render() {
   const root = document.getElementById('app');
   document.documentElement.lang = App.lang === 'kk' ? 'kk' : 'ru';
   if (!App.api) { root.innerHTML = renderNoServer(); return; }
-  if (!App.token || !App.me || App.locked) { root.innerHTML = renderLogin(); return; }
+  const onLogin = !App.token || !App.me || App.locked;
+  document.body.classList.toggle('on-login', onLogin);
+  if (onLogin) { root.innerHTML = renderLogin(); return; }
   if (!App.state) {
     root.innerHTML = '<div class="login"><p class="muted">' + h(App.net === 'offline' ? t('net_offline_first') : t('loading')) + '</p>' +
       (App.net === 'offline' || App.net === 'error' ? '<button class="btn" data-act="retry">' + icon('refresh') + h(t('retry')) + '</button>' : '') + '</div>';
@@ -542,6 +625,7 @@ function render() {
 function netState() {
   if (App.net === 'sending') return ['sending', t('net_sending')];
   if (App.queue.length) return [App.net === 'offline' ? 'offline' : 'waiting', t('net_waiting', { n: App.queue.length })];
+  if (App.failed.length) return ['error', t('net_failed_n', { n: App.failed.length })];
   if (App.net === 'offline') return ['offline', t('net_offline')];
   if (App.net === 'error') return ['error', t('net_error')];
   return ['ok', t('net_ok')];
@@ -590,6 +674,7 @@ function logoSvg() {
 const Sheet = {
   cur: null,
   open(name, data) {
+    if (App.locked && name !== 'copy') return; // экран заблокирован — окна не открываем
     const wasOpen = !!this.cur;
     this.cur = { name, data: data || {} };
     this.refresh(true);
@@ -614,12 +699,14 @@ const Sheet = {
     else if (first && out.focus) { const el = document.getElementById(out.focus); if (el) el.focus(); }
     else if (first) { const x = sh.querySelector('.x'); if (x) x.focus({ preventScroll: true }); }
     document.body.style.overflow = 'hidden';
+    document.body.classList.add('has-sheet');
   },
   close(fromPop) {
     if (!this.cur) return;
     this.cur = null;
     document.getElementById('sheet-root').innerHTML = '';
     document.body.style.overflow = '';
+    document.body.classList.remove('has-sheet');
     if (!fromPop && history.state && history.state.sheet) history.back();
   },
 };
@@ -683,28 +770,37 @@ const ACTS = {
   },
   'toast-action'() { const fn = App.toastFn; document.getElementById('toast').innerHTML = ''; App.toastFn = null; if (fn) fn(); },
   pin(el) {
-    if (pinBusy || pinBuf.length >= PIN_LEN) return;
+    if (pinBusy || pinBuf.length >= PIN_LEN || Date.now() - (App.lockedAt || 0) < 600) return;
     pinBuf += el.dataset.v; App.ui.pinMsg = '';
     render();
     if (pinBuf.length === PIN_LEN) doLogin();
   },
   'pin-del'() { if (pinBusy) return; pinBuf = pinBuf.slice(0, -1); App.ui.pinMsg = ''; render(); },
   logout() { logout(); },
-  'not-me'() { App.locked = false; endSession(); },
+  'not-me'() {
+    if (App.token && App.api) post({ a: 'logout', t: App.token }, 8000).catch(() => {});
+    App.locked = false; endSession();
+  },
   // запись, которую сервер раз за разом не может принять, можно отложить в «Сервер не принял» (там есть «Повторить»)
   'park-op'(el) {
     const op = App.queue.find(x => x.id === el.dataset.id);
     if (!op || App.sending.has(op.id)) return;
-    unqueue(op.id);
-    App.failed = [{ op, err: 'server', at: Date.now() }].concat(App.failed).slice(0, 30); Q.saveFailed();
+    unqueue(op.id, true);
+    App.failed = [{ op: noPin(op), err: 'server', at: Date.now() }].concat(App.failed).slice(0, 30); Q.saveFailed();
     recompute(); render(); Sheet.refresh();
   },
   'clear-failed'() { App.failed = []; Q.saveFailed(); Sheet.refresh(); render(); },
   'retry-failed'(el) {
     const x = App.failed[Number(el.dataset.i)]; if (!x) return;
     App.failed.splice(Number(el.dataset.i), 1); Q.saveFailed();
-    const op = Object.assign({}, x.op); delete op.id; delete op.tries;
-    enqueue(op);
+    // сбой сервера: та же операция (тот же номер — сервер не запишет её дважды) и то же время продажи
+    const op = Object.assign({}, x.op); delete op.tries; delete op.lastErr; delete op.sent;
+    if (!(/^(busy|server|wait)$/.test(x.err) && op.id)) op.id = uuid(); // отклонённую — под новым номером
+    if (!op.ts) op.ts = Date.now();
+    op.by = App.me.id;
+    App.queue.push(op);
+    App.queue.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    Q.save(); recompute(); render(); sync();
     Sheet.refresh();
   },
 };
@@ -714,14 +810,21 @@ async function doLogin() {
   if (pinBuf.length !== PIN_LEN || pinBusy) return;
   const pin = pinBuf;
   pinBusy = true; App.ui.pinMsg = t('checking'); render();
+  let bad = false;
   try {
     const j = await login(pin);
-    if (!j.ok) App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : j.err === 'bad_pin' ? t('pin_wrong') : errText(j.err);
-    else App.ui.pinMsg = '';
+    if (!j.ok) {
+      bad = true;
+      App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : j.err === 'bad_pin' ? t('pin_wrong') : j.err === 'unlock_auth' ? t('err_auth') : errText(j.err);
+    } else App.ui.pinMsg = '';
   } catch (e) {
-    App.ui.pinMsg = t('net_offline_login');
+    // нет связи: на экране блокировки свой PIN проверим на телефоне — продавать можно и без интернета
+    const ok = App.locked ? await offlineUnlock(pin).catch(() => null) : null;
+    if (ok) { App.locked = false; App.ui.pinMsg = ''; markActive(true); recompute(); }
+    else { bad = true; App.ui.pinMsg = ok === false ? t('pin_wrong') : t('net_offline_login'); }
   }
   pinBuf = ''; pinBusy = false;
+  if (bad && navigator.vibrate) try { navigator.vibrate(120); } catch (e) {}
   render();
 }
 
@@ -740,7 +843,7 @@ document.addEventListener('change', e => {
   if (el && INPUTS[el.dataset.change]) INPUTS[el.dataset.change](el, e);
 });
 document.addEventListener('keydown', e => {
-  if ((!App.token || App.locked) && App.api && !Sheet.cur && !document.querySelector('.overlay')) {
+  if ((!App.token || App.locked) && App.api && !Sheet.cur && !document.querySelector('.overlay') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
     if (/^\d$/.test(e.key)) { ACTS.pin({ dataset: { v: e.key } }); }
     else if (e.key === 'Backspace') ACTS['pin-del']();
   }

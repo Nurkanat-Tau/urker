@@ -29,7 +29,12 @@ const Owner = {
     }
     return { from: td.slice(0, 7) + '-01', to: td };
   },
-  loaded() { const r = this.range(), s = App.state; return s && s.from === r.from && s.to === r.to; },
+  loaded() { const r = this.range(), s = App.state; return !!(s && ((s.from === r.from && s.to === r.to) || this.stale())); },
+  // нет связи, а на телефоне данные за другой период — показываем их с пометкой, а не «Загрузка…» без конца
+  stale() {
+    const r = this.range(), s = App.state;
+    return !!(s && s.from && (s.from !== r.from || s.to !== r.to) && (App.net === 'offline' || App.net === 'error'));
+  },
   controls(withPeriod) {
     const s = App.state;
     const periods = [['today', t('p_today')], ['yesterday', t('p_yesterday')], ['7d', t('p_7d')], ['month', t('p_month')], ['30d', t('p_30d')], ['prev', t('p_prev')]];
@@ -42,6 +47,8 @@ const Owner = {
       const r = this.range();
       html += '<p class="muted small" style="margin:2px 0 8px">' + h(r.from === r.to ? dateLabel(r.from, true) : dateLabel(r.from) + ' — ' + dateLabel(r.to, true)) +
         (this.loaded() ? '' : ', ' + h(t('loading'))) + '</p>';
+      this._stale = this.stale();
+      if (this._stale) html += '<p class="note warn">' + h(t('offline_old', { range: s.from === s.to ? dateLabel(s.from, true) : dateLabel(s.from) + ' — ' + dateLabel(s.to, true), when: App.lastOk ? whenLabel(App.lastOk) : '—' })) + '</p>';
     }
     return html;
   },

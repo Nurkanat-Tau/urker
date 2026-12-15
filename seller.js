@@ -164,6 +164,15 @@ const Seller = {
     s.cash = s.cash || { sales: 0, expenses: 0, handed: 0, adjust: 0, balance: 0, list: [] };
     s.cash.list = s.cash.list || [];
     s.my = s.my || {};
+    // данные с сервера за прошлый день (телефон без связи после полуночи): вчерашние продажи — в «недавние», итоги дня — с нуля
+    const td = today();
+    if (s.today && s.today !== td) {
+      s.recent = s.sales.filter(x => x.qty > 0 && !x.status).concat(s.recent);
+      s.sales = [];
+      s.my.todaySum = 0; s.my.todayPairs = 0;
+      if (s.today.slice(0, 7) !== td.slice(0, 7)) { s.my.monthSum = 0; s.my.monthPairs = 0; }
+      s.today = td;
+    }
     const add = (m, size, q) => { const x = s.stock[m] = s.stock[m] || {}; x[size] = (x[size] || 0) + q; };
     const my = (sum, n) => { s.my.todaySum = (s.my.todaySum || 0) + sum; s.my.monthSum = (s.my.monthSum || 0) + sum; s.my.todayPairs = (s.my.todayPairs || 0) + n; s.my.monthPairs = (s.my.monthPairs || 0) + n; };
     const title = m => m.name + (m.color ? ' (' + m.color + ')' : '');

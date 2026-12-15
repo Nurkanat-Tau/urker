@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.1.3';
+const APP_VERSION = '2.1.4';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -378,7 +378,9 @@ async function doSync() {
     ops.forEach(op => App.sending.delete(op.id));
     if (syncCtl === ctl) syncCtl = null;
   }
-  if (changed || !App.state) { recompute(); render(); }
+  // у владельца без связи экран переключается на сохранённые данные с пометкой (и обратно) — перерисовать
+  const staleFlip = App.me && App.me.role === 'owner' && typeof Owner !== 'undefined' && Owner.stale() !== !!Owner._stale;
+  if (changed || !App.state || staleFlip) { recompute(); render(); }
   else if (App.net !== prevNet || ops.length) renderNet();
 }
 

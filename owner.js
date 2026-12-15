@@ -48,12 +48,27 @@ const Owner = {
   spotName(id) { const sp = App.state.spots.find(x => x.id === id); return sp ? sp.name : id; },
   model(id) { return App.state && App.state.models.find(m => m.id === id); },
   inSpot(x) { return !App.ui.spot || x.spot === App.ui.spot; },
+  // модели без закупки, которые портят прибыль: есть на точке или продавались без закупки (один список для подсказки и вкладки)
+  noCostModels() {
+    const s = App.state, soldNoCost = new Set((s.sales || []).filter(x => !(x.cost > 0) && x.qty > 0).map(x => x.model));
+    return s.models.filter(m => !m.cost && this.inSpot(m) && (soldNoCost.has(m.id) || (m.active && this.totalStock(m.id) > 0)));
+  },
+  // список «Все модели»: поиск по словам (ё = е), сверху — в продаже и с большим остатком
+  listModels(q) {
+    return App.state.models.filter(m => this.inSpot(m) && (!q || textMatch(m.name + ' ' + m.color + ' ' + m.id, q)))
+      .sort((a, b) => (b.active - a.active) || this.totalStock(b.id) - this.totalStock(a.id) || a.name.localeCompare(b.name));
+  },
 
   // ── расчёты ──────────────────────────────────────────
   calc(from, to) {
     const s = App.state;
     const r = { revenue: 0, pairs: 0, cash: 0, kaspi: 0, gross: 0, costKnownPairs: 0, costUnknownPairs: 0, disc: 0, discPairs: 0,
-      cancelled: 0, returns: 0, belowMin: 0, byModel: {}, bySeller: {}, bySpot: {} };
+      cancelled: 0, returns: 0, belowMin: 0, byModel: {}, bySeller: {}, bySpot: {}, expenses: 0 };
+    // расходы точек за период (отклонённые не считаются) — для «прибыль после расходов»
+    (s.cash || []).forEach(c => {
+      const d = dayOf(c.ts);
+      if (c.kind === 'expense' && c.status !== 'rejected' && d >= from && d <= to && this.inSpot(c)) r.expenses += c.amount;
+    });
     s.sales.forEach(x => {
       const d = dayOf(x.ts);
       if (d < from || d > to || !this.inSpot(x)) return;
@@ -100,7 +115,7 @@ const Owner = {
     let neg = 0;
     Object.keys(s.stock).forEach(sp => { if (App.ui.spot && sp !== App.ui.spot) return; Object.values(s.stock[sp]).forEach(sz => { if (Object.values(sz).some(q => q < 0)) neg++; }); });
     if (neg) out.push({ n: neg, text: t('att_negative', { n: neg }), act: 'goto-stock', v: 'all' });
-    const noCost = s.models.filter(m => m.active && !m.cost && this.inSpot(m) && this.totalStock(m.id) > 0).length;
+    const noCost = this.noCostModels().length;
     if (noCost) out.push({ n: 0, text: t('att_nocost', { n: noCost }), act: 'goto-stock', v: 'nocost' });
     if (App.failed.length) out.push({ n: App.failed.length, text: t('att_failed', { n: App.failed.length }), act: 'net' });
     return out;
@@ -135,7 +150,7 @@ const Owner = {
     const avgDisc = c.discPairs ? Math.round(c.disc / c.discPairs) : 0;
     html += '<div class="stats four">' +
       '<div class="stat hero"><div class="l">' + h(t('revenue')) + '</div><div class="v">' + money(c.revenue) + '</div><div class="d">' + h(pairs(c.pairs)) + (c.pairs ? ', ' + h(t('avg_pair', { sum: money(Math.round(c.revenue / Math.max(1, c.pairs))) })) : '') + '</div></div>' +
-      '<div class="stat"><div class="l">' + h(t('gross')) + '</div><div class="v">' + money(c.gross) + '</div><div class="d">' + h(c.costUnknownPairs ? t('gross_partial', { n: c.costUnknownPairs }) : c.revenue ? t('margin', { p: Math.round(c.gross / c.revenue * 100) }) : '') + '</div></div>' +
+      '<div class="stat"><div class="l">' + h(t('gross')) + '</div><div class="v">' + money(c.gross) + '</div><div class="d">' + h(c.costUnknownPairs ? t('gross_partial', { n: c.costUnknownPairs }) : c.revenue ? t('margin', { p: Math.round(c.gross / c.revenue * 100) }) : '') + '</div>' + (c.expenses ? '<div class="d">' + h(t('after_exp', { sum: money(c.gross - c.expenses) })) + '</div>' : '') + '</div>' +
       '<div class="stat"><div class="l">' + h(t('vs_rec')) + '</div><div class="v">' + (avgDisc > 0 ? '−' + money(avgDisc) : avgDisc < 0 ? '+' + money(-avgDisc) : money(0)) + '</div><div class="d">' + h(t('per_pair_avg')) + '</div></div>' +
       '<div class="stat"><div class="l">' + h(t('pay_cash')) + '</div><div class="v">' + money(c.cash) + '</div></div>' +
       '<div class="stat"><div class="l">' + h(t('pay_kaspi')) + '</div><div class="v">' + money(c.kaspi) + '</div></div></div>';
@@ -242,14 +257,16 @@ const Owner = {
     const monthFrom = r.to.slice(0, 7) + '-01';
     const month = this.calc(monthFrom, r.to);
     const period = this.calc(r.from, r.to);
-    const sellers = s.people.filter(p => p.role === 'seller' && p.active && this.inSpot({ spot: p.spot }));
+    // уволенный или переведённый продавец остаётся в отчёте, пока у него есть продажи за период или месяц (их надо оплатить)
+    const sold = id => (period.bySeller[id] && period.bySeller[id].pairs) || (month.bySeller[id] && month.bySeller[id].sum);
+    const sellers = s.people.filter(p => p.role === 'seller' && ((p.active && this.inSpot({ spot: p.spot })) || sold(p.id)));
     if (!sellers.length) return '<div class="card empty-box">' + h(t('no_sellers')) + '</div>';
     return sellers.map(p => {
       const ps = period.bySeller[p.id] || { pairs: 0, sum: 0, disc: 0, discPairs: 0, returns: 0 };
       const ms = month.bySeller[p.id] || { sum: 0 };
       const bonus = Math.round(ms.sum * (p.percent || 0) / 100);
       const avgDisc = ps.discPairs ? Math.round(ps.disc / ps.discPairs) : 0;
-      return '<div class="card"><div class="row between"><b>' + h(p.name) + '</b><span class="muted small">' + h(this.spotName(p.spot)) + '</span></div>' +
+      return '<div class="card"><div class="row between"><b>' + h(p.name) + (p.active ? '' : ' <span class="tag">' + h(t('inactive')) + '</span>') + '</b><span class="muted small">' + h(this.spotName(p.spot)) + '</span></div>' +
         '<div class="kv"><span>' + h(t('sold_period')) + '</span><b class="num">' + h(pairs(ps.pairs)) + ', ' + money(ps.sum) + '</b></div>' +
         '<div class="kv"><span>' + h(t('vs_rec')) + '</span><b class="num">' + (avgDisc > 0 ? '−' + money(avgDisc) : avgDisc < 0 ? '+' + money(-avgDisc) : money(0)) + '</b></div>' +
         (ps.returns ? '<div class="kv"><span>' + h(t('returns')) + '</span><b>' + ps.returns + '</b></div>' : '') +
@@ -375,10 +392,7 @@ const Owner = {
   },
 
   allList(onlyNoCost) {
-    const s = App.state, q = (App.ui.sq || '').toLowerCase();
-    let list = s.models.filter(m => this.inSpot(m) && (!q || (m.name + ' ' + m.color + ' ' + m.id).toLowerCase().includes(q)));
-    if (onlyNoCost) list = list.filter(m => !m.cost);
-    list.sort((a, b) => (b.active - a.active) || this.totalStock(b.id) - this.totalStock(a.id) || a.name.localeCompare(b.name));
+    const list = onlyNoCost ? this.noCostModels().sort((a, b) => this.totalStock(b.id) - this.totalStock(a.id) || a.name.localeCompare(b.name)) : this.listModels(App.ui.sq || '');
     let html = onlyNoCost ? '<p class="muted small">' + h(t('nocost_hint')) + '</p>' : '<div class="search" style="margin-bottom:10px">' + icon('search') + '<input class="input" id="sq" type="search" data-in="sq" value="' + h(App.ui.sq || '') + '" placeholder="' + h(t('search_model')) + '"></div>';
     html += '<div class="row wrap-row" style="margin-bottom:10px"><button class="btn small" data-act="intake-new">' + icon('plus') + h(t('new_model')) + '</button></div>';
     html += '<div id="slist">' + this.modelCards(list) + '</div>';
@@ -418,7 +432,9 @@ const Owner = {
       if (f === 'return') list = list.filter(x => x.qty < 0 || /^Возврат/.test(x.status));
       if (f === 'undo') list = list.filter(x => x.qty < 0 || /^Отмен/.test(x.status));
       list = list.slice().sort((a, b) => b.ts - a.ts);
-      html += list.length ? '<div class="list">' + list.slice(0, 300).map(x => this.saleRow(x)).join('') + '</div>' + (list.length > 300 ? '<p class="muted small">' + h(t('first_n', { n: 300 })) + '</p>' : '') : '<div class="card empty-box">' + h(t('no_sales_period')) + '</div>';
+      this._sales = list;
+      html += '<div class="search" style="margin-bottom:10px">' + icon('search') + '<input class="input" type="search" data-in="lq" value="' + h(App.ui.lq || '') + '" placeholder="' + h(t('search_sales')) + '"></div>';
+      html += list.length ? '<div id="lglist">' + this.salesList(list, App.ui.lq) + '</div>' : '<div class="card empty-box">' + h(t('no_sales_period')) + '</div>';
     } else if (seg === 'intakes') {
       const list = s.intakes.filter(p => this.inSpot(p)).sort((a, b) => (!!a.checked - !!b.checked) || b.ts - a.ts);
       html += list.length ? '<div class="list">' + list.map(p => '<button class="item" data-act="intake-check-open" data-id="' + h(p.id) + '"><div class="grow"><div class="t">' + h(p.modelName) + '</div>' +
@@ -464,6 +480,12 @@ const Owner = {
       '<div class="r"><b class="num' + (c.kind === 'expense' && c.status === 'rejected' ? ' muted strike' : '') + '">' + money(c.amount) + '</b>' + (right ? '<br>' + right : '') + '</div>' + acts + '</div>';
   },
 
+  // поиск продажи (например, для возврата): модель, цвет, размер, продавец, сумма или номер S-…
+  salesList(list, q) {
+    const found = q ? list.filter(x => textMatch(x.modelName + ' ' + x.size + ' ' + x.user + ' ' + (x.by || '') + ' ' + x.id + ' ' + x.price + ' ' + x.sum, q)) : list;
+    if (!found.length) return '<div class="card empty-box">' + h(t('nothing_found')) + '</div>';
+    return '<div class="list">' + found.slice(0, 300).map(x => this.saleRow(x)).join('') + '</div>' + (found.length > 300 ? '<p class="muted small">' + h(t('first_n', { n: 300 })) + '</p>' : '');
+  },
   saleRow(x) {
     const cancelled = /^Отмен/.test(x.status);
     const m = this.model(x.model);
@@ -636,16 +658,24 @@ SHEETS.model = function (d) {
   return { title: h(m.name) + (m.color ? ' <span class="muted">' + h(m.color) + '</span>' : ''), body };
 };
 
+// «Другой размер» в ревизии и проверке прихода: размер вне «от–до» модели
+function extraSizeRow(d) {
+  if (!d.xOpen) return '<button class="btn small" data-act="x-size-open" style="margin-top:8px">' + icon('plus') + h(t('add_size')) + '</button>';
+  return '<div class="row" style="margin-top:8px;align-items:flex-end"><label class="field grow" style="margin:0"><span>' + h(t('add_size_prompt')) + '</span>' +
+    '<input class="input" id="x-size" data-in="x-size" value="' + h(d.xVal || '') + '" maxlength="6" autocomplete="off" inputmode="decimal"></label>' +
+    '<button class="btn" data-act="x-size-add">' + h(t('add')) + '</button></div>';
+}
+
 SHEETS.count = function (d) {
   const m = Owner.model(d.id);
   if (!m) return { title: '', body: '' };
   const st = Owner.stockOf(m.id, d.spot);
-  const sizes = Array.from(new Set(Object.keys(st).concat(sizesBetween(m.sizeFrom, m.sizeTo)))).sort(sizeSort);
+  const sizes = Array.from(new Set(Object.keys(st).concat(sizesBetween(m.sizeFrom, m.sizeTo), d.extra || []))).sort(sizeSort);
   let body = '<p class="muted">' + h(t('count_text', { spot: Owner.spotName(d.spot) })) + '</p>';
   body += '<table class="tbl"><tr><th>' + h(t('size')) + '</th><th class="n">' + h(t('by_records')) + '</th><th class="n">' + h(t('actual')) + '</th></tr>' + sizes.map(z => {
     const v = d.actual[z] != null ? d.actual[z] : '';
     return '<tr><td><b>' + h(z) + '</b></td><td class="n">' + (st[z] || 0) + '</td><td class="n" style="width:120px"><input class="input num" style="min-height:44px;text-align:center" inputmode="numeric" data-in="count" data-k="' + h(z) + '" id="cnt-' + h(z) + '" value="' + h(v) + '" placeholder="' + (st[z] || 0) + '"></td></tr>';
-  }).join('') + '</table>';
+  }).join('') + '</table>' + extraSizeRow(d);
   body += '<p class="muted small">' + h(t('count_empty_hint')) + '</p>';
   body += '<label class="field"><span>' + h(t('comment')) + '</span><input class="input" data-in="count-note" value="' + h(d.note || '') + '"></label>';
   body += '<div class="foot"><button class="btn primary block" data-act="count-go">' + h(t('count_save')) + '</button></div>';
@@ -661,7 +691,7 @@ SHEETS.check = function (d) {
     (p.boxes ? ', ' + h(t('boxes_n', { n: p.boxes })) : '') + (p.kind === 'Начальный остаток' ? ', ' + h(t('initial_short')) : '') + '</div></div></div>';
   if (p.note) body += '<p class="note">' + h(p.note) + '</p>';
   body += '<div class="field-label">' + h(t('check_sizes')) + '</div><div class="boxrow">' + sizes.map(z => '<div class="boxcell"><div class="size' + (d.sizes[z] ? '' : ' zero') + '"><b>' + h(z) + '</b><i>' + d.sizes[z] + '</i></div>' +
-    '<div class="pm"><button data-act="chk-size" data-v="' + h(z) + '" data-d="-1">−</button><button data-act="chk-size" data-v="' + h(z) + '" data-d="1">+</button></div></div>').join('') + '</div>';
+    '<div class="pm"><button data-act="chk-size" data-v="' + h(z) + '" data-d="-1">−</button><button data-act="chk-size" data-v="' + h(z) + '" data-d="1">+</button></div></div>').join('') + '</div>' + extraSizeRow(d);
   body += '<p class="muted small">' + h(t('total')) + ': ' + h(pairs(Object.values(d.sizes).reduce((a, b) => a + b, 0))) + '</p>';
   body += '<div class="row"><label class="field grow"><span>' + h(t('cost_label_owner')) + '</span><input class="input num" inputmode="numeric" data-in="chk" data-k="cost" id="chk-cost" value="' + h(d.cost || '') + '"></label>' +
     '<label class="field grow"><span>' + h(t('rec_price')) + '</span><input class="input num" inputmode="numeric" data-in="chk" data-k="price" id="chk-price" value="' + h(d.price || '') + '"></label></div>';
@@ -800,6 +830,15 @@ Object.assign(ACTS, {
     const m = Owner.model(p.model) || {};
     Sheet.open('check', { id: p.id, sizes: Object.assign({}, p.sizes), cost: p.cost || m.cost || '', price: p.price || m.price || '' });
   },
+  'x-size-open'() { Sheet.cur.data.xOpen = true; Sheet.refresh(); const el = document.getElementById('x-size'); if (el) el.focus(); },
+  'x-size-add'() {
+    const d = Sheet.cur.data, z = normSize(d.xVal);
+    if (!z) { toast(t('bad_size'), { bad: true }); return; }
+    d.xOpen = false; d.xVal = '';
+    if (Sheet.cur.name === 'check') { if (!d.sizes[z]) d.sizes[z] = 1; Sheet.refresh(); return; }
+    d.extra = (d.extra || []).concat([z]); Sheet.refresh();
+    const el = document.getElementById('cnt-' + z); if (el) el.focus();
+  },
   'chk-size'(el) { const d = Sheet.cur.data, z = el.dataset.v; d.sizes[z] = Math.max(0, (d.sizes[z] || 0) + Number(el.dataset.d)); Sheet.refresh(); },
   'check-go'() {
     const d = Sheet.cur.data, p = App.state.intakes.find(x => x.id === d.id);
@@ -822,7 +861,7 @@ Object.assign(ACTS, {
   'oc-how'(el) { Sheet.cur.data.how = el.dataset.v; Sheet.refresh(); },
   'oc-go'() {
     const d = Sheet.cur.data;
-    const amount = Math.round(Number(String(d.amount).replace(/[\s₸]/g, '').replace('−', '-')) || 0);
+    const amount = (/^\s*[-−–]/.test(String(d.amount)) ? -1 : 1) * digits(String(d.amount).replace(/₸/g, ''));
     if (!amount || (d.kind !== 'adjust' && amount < 0)) { toast(t('enter_amount'), { bad: true }); return; }
     enqueue({ op: 'cash', kind: d.kind, amount, how: d.how || '', note: d.note || '', spot: d.spot });
     closeSheet(); toast(t('saved'));
@@ -898,7 +937,7 @@ Object.assign(ACTS, {
 });
 
 Object.assign(INPUTS, {
-  sq(el) { App.ui.sq = el.value; const box = document.getElementById('slist'); if (box) box.innerHTML = Owner.modelCards(App.state.models.filter(m => Owner.inSpot(m) && textMatch(m.name + ' ' + m.color + ' ' + m.id, el.value))); },
+  sq(el) { App.ui.sq = el.value; const box = document.getElementById('slist'); if (box) box.innerHTML = Owner.modelCards(Owner.listModels(el.value)); },
   mf(el) { Sheet.cur.data.f[el.dataset.k] = el.value; },
   'mf-active'(el) { Sheet.cur.data.f.active = el.checked; },
   'mf-fixpast'(el) { Sheet.cur.data.fixPast = el.checked; },
@@ -909,9 +948,11 @@ Object.assign(INPUTS, {
   },
   count(el) { Sheet.cur.data.actual[el.dataset.k] = el.value.replace(/\D/g, ''); },
   'count-note'(el) { Sheet.cur.data.note = el.value; },
-  chk(el) { Sheet.cur.data[el.dataset.k] = el.value.replace(/\D/g, ''); },
+  chk(el) { Sheet.cur.data[el.dataset.k] = amountIn(el.value); },
+  'x-size'(el) { Sheet.cur.data.xVal = el.value; },
   pf(el) { if (el.dataset.k === 'pin') { el.value = el.value.replace(/\D/g, '').slice(0, 6); Sheet.cur.data.pin = el.value; } else Sheet.cur.data.p[el.dataset.k] = el.value; },
-  'oret-price'(el) { Sheet.cur.data.price = el.value.replace(/\D/g, ''); },
+  lq(el) { App.ui.lq = el.value; const box = document.getElementById('lglist'); if (box) box.innerHTML = Owner.salesList(Owner._sales || [], el.value); },
+  'oret-price'(el) { Sheet.cur.data.price = amountIn(el.value); },
   'pf-spot'(el) { Sheet.cur.data.p.spot = el.value; },
   'pf-active'(el) { Sheet.cur.data.p.active = el.checked; },
   spf(el) { Sheet.cur.data.sp[el.dataset.k] = el.value; },

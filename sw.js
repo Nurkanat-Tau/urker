@@ -1,7 +1,7 @@
 // Офлайн: оболочка приложения хранится на телефоне. Запросы к Google (POST) не трогаем.
 // Страница — сначала из сети (чтобы новая версия приходила сразу), без сети — из памяти.
 // Файлы с меткой версии (?v=…) не меняются — их берём из памяти.
-const VERSION = '2.1.1';
+const VERSION = '2.1.2';
 const CACHE = 'shoe-app-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css?v=' + VERSION, 'config.js?v=' + VERSION, 'i18n.js?v=' + VERSION, 'core.js?v=' + VERSION,
   'seller.js?v=' + VERSION, 'owner.js?v=' + VERSION, 'manifest.webmanifest', 'icon.svg', 'icon-192.png',

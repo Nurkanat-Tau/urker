@@ -124,11 +124,13 @@ const Seller = {
   },
 
   intakeList(s, q) {
-    const list = this.filterModels(s, q).slice(0, 60);
+    const all = this.filterModels(s, q), list = all.slice(0, 60);
     if (!list.length) return '<div class="empty-box">' + h(t('nothing_found')) + '</div>';
+    const more = all.length - list.length;
     return '<div class="list">' + list.map(m => '<button class="item" data-act="intake-existing" data-id="' + h(m.id) + '">' + Photos.html(m, 'thumb') +
       '<div class="grow"><div class="t">' + h(m.name) + '</div><div class="s">' + h(m.color) + (m.sizeFrom ? ', ' + h(m.sizeFrom + '–' + m.sizeTo) : '') + '</div></div>' +
-      '<div class="r muted">' + h(pairs(this.total(s, m.id))) + '</div></button>').join('') + '</div>';
+      '<div class="r muted">' + h(pairs(this.total(s, m.id))) + '</div></button>').join('') + '</div>' +
+      (more > 0 ? '<p class="muted small center" style="margin-top:8px">' + h(t('more_type', { n: more })) + '</p>' : '');
   },
 
   // ── Я ────────────────────────────────────────────────
@@ -583,8 +585,8 @@ Object.assign(ACTS, {
   'pat-extra'() { Sheet.cur.data.extraOpen = true; Sheet.refresh(); const el = document.getElementById('extra-size'); if (el) el.focus(); },
   'pat-extra-add'() {
     const d = Sheet.cur.data;
-    const z = String(d.extraVal || '').trim().replace(',', '.').replace(/^(\d{1,2})\.0$/, '$1').toUpperCase();
-    if (!/^[0-9A-ZА-ЯЁ\-\/.]{1,6}$/.test(z)) { toast(t('bad_size'), { bad: true }); return; }
+    const z = normSize(d.extraVal);
+    if (!z) { toast(t('bad_size'), { bad: true }); return; }
     d.extra = (d.extra || []).concat([z]); d.pattern[z] = d.pattern[z] || 1; d.extraOpen = false; d.extraVal = '';
     Sheet.refresh();
   },
@@ -639,14 +641,14 @@ Object.assign(INPUTS, {
     document.getElementById('sale-go').outerHTML = saleButton(d);
   },
   'cc-amount'(el) {
-    const d = Sheet.cur.data; const v = el.value.replace(/\D/g, ''); d.amount = v === '' ? '' : Number(v);
+    const d = Sheet.cur.data; d.amount = amountIn(el.value);
     const c = App.state.cash;
     document.getElementById('cc-diff').innerHTML = cashCountDiff(d.amount === '' ? null : d.amount - c.balance);
     document.getElementById('cc-go').disabled = d.amount === '';
   },
   'extra-size'(el) { Sheet.cur.data.extraVal = el.value; },
   'cash-amount'(el) {
-    const d = Sheet.cur.data; d.amount = Number(el.value.replace(/\D/g, '')) || 0;
+    const d = Sheet.cur.data; d.amount = digits(el.value);
     const b = document.querySelector('[data-act="cash-go"]');
     if (b) b.textContent = d.kind === 'handover' ? t('handover_go', { sum: money(d.amount) }) : t('expense_go', { sum: money(d.amount) });
   },

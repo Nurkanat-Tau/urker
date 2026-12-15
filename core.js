@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.1.1';
+const APP_VERSION = '2.1.2';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -104,6 +104,15 @@ function money(n, noSign) {
   return (v < 0 ? '−' : '') + s + (noSign ? '' : ' ₸');
 }
 function signedMoney(n) { return (n > 0 ? '+' : '') + money(n); }
+// размер как на сервере (sizeVal_): 36, 36.5, «36,0» → 36; буквенные — до 6 знаков; иначе ''
+function normSize(v) {
+  const s = String(v == null ? '' : v).trim().replace(',', '.').replace(/^(\d{1,2})\.0$/, '$1');
+  if (/^\d{1,2}(\.5)?$/.test(s)) return String(Number(s));
+  if (/^[0-9A-Za-zА-Яа-яЁё\-\/]{1,6}$/.test(s)) return s.toUpperCase();
+  return '';
+}
+// поле суммы: пусто → '', иначе как digits() («7 000,50» → 7000)
+function amountIn(v) { return String(v == null ? '' : v).trim() === '' ? '' : digits(v); }
 function digits(v) { return Number(String(v == null ? '' : v).replace(/\s/g, '').replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '')) || 0; }
 // поиск: без регистра, «ё» = «е», каждое слово отдельно (порядок слов не важен)
 function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е'); }
@@ -560,8 +569,9 @@ async function logout() {
 // Сервер не принял вход (PIN сменили, вход отозвали, долго не заходили).
 function sessionEnded() {
   if (!App.token) return;
+  const n = App.queue.length;
   endSession();
-  toast(t('err_auth'), { bad: true, ms: 8000 });
+  toast(t('err_auth') + (n ? '. ' + t('auth_kept', { n }) : ''), { ms: 8000 });
 }
 
 function endSession() {

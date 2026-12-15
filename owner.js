@@ -654,7 +654,8 @@ SHEETS.model = function (d) {
     return '<div class="card" style="margin-bottom:10px"><div class="row between"><b>' + h(Owner.spotName(sp)) + '</b><span>' + h(pairs(Object.values(st).reduce((a, b) => a + b, 0))) + '</span></div>' +
       '<div class="matrix">' + sizes.map(z => '<span class="size mini' + ((st[z] || 0) <= 0 ? ' zero' : '') + ((st[z] || 0) < 0 ? ' neg' : '') + '"><b>' + h(z) + '</b><i>' + (st[z] || 0) + '</i></span>').join('') + '</div>' +
       '<div class="btns" style="margin-top:10px"><button class="btn small" data-act="count-open" data-id="' + h(m.id) + '" data-spot="' + h(sp) + '">' + h(t('count_do')) + '</button>' +
-      '<button class="btn small" data-act="model-intake" data-id="' + h(m.id) + '" data-spot="' + h(sp) + '">' + icon('plus') + h(t('tab_intake')) + '</button></div></div>';
+      // приход существующей модели сервер всегда ставит на её точку — кнопку показываем только там
+      (sp === m.spot ? '<button class="btn small" data-act="model-intake" data-id="' + h(m.id) + '" data-spot="' + h(sp) + '">' + icon('plus') + h(t('tab_intake')) + '</button>' : '') + '</div></div>';
   }).join('');
   const field = (k, label, mode) => '<label class="field"><span>' + h(label) + '</span><input class="input' + (mode ? ' num' : '') + '" ' + (mode ? 'inputmode="' + mode + '"' : '') + ' data-in="mf" data-k="' + k + '" id="mf-' + k + '" value="' + h(f[k] == null ? '' : f[k]) + '"></label>';
   body += '<h3>' + h(t('model_edit')) + '</h3>' + field('name', t('model_name')) + field('color', t('color')) +
@@ -897,8 +898,12 @@ Object.assign(ACTS, {
     if (p.role === 'seller' && !p.spot && App.state.spots[0]) p.spot = App.state.spots[0].id;
     Sheet.refresh();
   },
-  'person-save'() {
+  async 'person-save'() {
     const d = Sheet.cur.data, p = d.p;
+    // отключаем работающего продавца: его неотправленные записи уйдут, только пока он может войти
+    const was = p.id && App.state.people.find(x => x.id === p.id);
+    if (was && was.active !== false && p.active === false && p.role !== 'owner' &&
+        !(await ask(t('deactivate_q', { name: p.name || was.name }), t('deactivate_go'), { danger: true }))) return;
     const pin = String(d.pin || '').replace(/\D/g, '');
     if (!(p.name || '').trim()) { toast(t('need_name'), { bad: true }); return; }
     if (!p.id && !pin) { toast(t('need_pin'), { bad: true }); return; }

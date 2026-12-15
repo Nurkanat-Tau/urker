@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.2.4';
+const APP_VERSION = '2.2.5';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -171,9 +171,11 @@ function agoLabel(ts) {
 }
 function sizeSort(a, b) { return (Number(a) - Number(b)) || String(a).localeCompare(String(b)); }
 function sizesBetween(from, to) {
-  const a = Number(from), b = Number(to), out = [];
+  const a = Number(String(from).replace(',', '.')), b = Number(String(to).replace(',', '.')), out = [];
   if (!isFinite(a) || !isFinite(b) || !a || b < a || b - a > 30) return out;
+  if (a !== Math.ceil(a)) out.push(String(a)); // «от 36,5» — первый размер 36.5, дальше целые
   for (let s = Math.ceil(a); s <= b; s++) out.push(String(s));
+  if (b !== Math.floor(b) && b !== a) out.push(String(b)); // «до 41,5»
   return out;
 }
 function uuid() {
@@ -538,13 +540,21 @@ function deviceLabel() {
   return ([model || os, br].filter(Boolean).join(', ') || 'Браузер') + app;
 }
 
+// случайный номер этого телефона (не меняется при выходе): по нему сервер узнаёт телефон, с которого уже входили,
+// и чужие неверные PIN не закрывают на нём вход
+function deviceId() {
+  let id = LS.get('ss-dev', '');
+  if (!/^[0-9a-f]{32}$/.test(id)) { id = uuid().replace(/-/g, '').toLowerCase().slice(0, 32).padEnd(32, '0'); LS.set('ss-dev', id); }
+  return id;
+}
+
 async function login(pin) {
   let j;
   if (App.token && App.locked && App.me) {
-    j = await post({ a: 'unlock', t: App.token, pin, device: deviceLabel() });
+    j = await post({ a: 'unlock', t: App.token, pin, device: deviceLabel(), dev: deviceId() });
     if (!j.ok && j.err === 'auth') { endSession(); return { ok: false, err: 'unlock_auth' }; }
-    if (!j.ok && j.err === 'unknown_action') j = await post({ a: 'login', pin, device: deviceLabel() }); // старый сервер
-  } else j = await post({ a: 'login', pin, device: deviceLabel() });
+    if (!j.ok && j.err === 'unknown_action') j = await post({ a: 'login', pin, device: deviceLabel(), dev: deviceId() }); // старый сервер
+  } else j = await post({ a: 'login', pin, device: deviceLabel(), dev: deviceId() });
   if (!j.ok) return j;
   savePinCheck(j.me && j.me.id, pin);
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
@@ -904,7 +914,7 @@ async function doLogin() {
     const j = await login(pin);
     if (!j.ok) {
       bad = true;
-      App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : j.err === 'bad_pin' ? t('pin_wrong') : j.err === 'unlock_auth' ? t('err_auth') : errText(j.err);
+      App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : j.err === 'bad_pin' ? t('pin_wrong') : j.err === 'inactive' ? t('pin_inactive') : j.err === 'unlock_auth' ? t('err_auth') : errText(j.err);
     } else App.ui.pinMsg = '';
   } catch (e) {
     // нет связи: на экране блокировки свой PIN проверим на телефоне — продавать можно и без интернета

@@ -763,19 +763,21 @@ Object.assign(INPUTS, {
     const d = Sheet.cur.data; d.newModel[el.dataset.k] = el.value.replace(',', '.');
     clearTimeout(INPUTS._rt);
     INPUTS._rt = setTimeout(() => {
-      // новый размерный ряд — по одной паре каждого размера
+      // новый размерный ряд: уже выставленные количества сохраняем, новые размеры — по одной паре
       const list = sizesBetween(d.newModel.sizeFrom, d.newModel.sizeTo);
-      if (list.length) { d.pattern = {}; list.forEach(z => { d.pattern[z] = 1; }); }
+      if (list.length) { const old = d.pattern || {}; d.pattern = {}; list.forEach(z => { d.pattern[z] = old[z] != null ? old[z] : 1; }); }
       const a = document.activeElement; const id = a && a.id;
       Sheet.refresh();
       if (id) { const e2 = document.getElementById(id); if (e2) e2.focus(); }
     }, 700);
   },
   boxes(el) {
-    const d = Sheet.cur.data; d.boxes = Math.max(0, Math.min(99, Number(el.value.replace(/\D/g, '')) || 0));
+    // «1.5» или «2 шт» — не 15 и не 2: только целое число коробок, иначе 0 (кнопка «Записать» неактивна)
+    const v = el.value.trim();
+    const d = Sheet.cur.data; d.boxes = /^\d{1,2}$/.test(v) ? Math.min(99, Number(v)) : 0;
     document.getElementById('intake-total').textContent = intakeTotalText(d);
     const perBox = Object.values(d.pattern).reduce((a, b) => a + b, 0), total = perBox * d.boxes;
-    const b = document.getElementById('intake-go'); b.disabled = !total; b.textContent = total ? t('intake_go', { n: pairs(total) }) : t('intake_empty');
+    const b = document.getElementById('intake-go'); b.disabled = !total; b.textContent = total ? t('intake_go', { n: pairs(total) }) : perBox ? t('boxes_need') : t('intake_empty');
   },
   async 'intake-photo'(el) {
     const f = el.files && el.files[0]; if (!f) return;

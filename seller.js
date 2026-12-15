@@ -19,7 +19,7 @@ const Seller = {
     if (!s.spot) return '<div class="empty-box">' + h(t('no_spot_text')) + '</div>';
     const q = App.ui.q || '';
     return '<div class="search" style="margin:4px 0 8px">' + icon('search') +
-      '<input class="input" id="q" type="search" data-in="q" placeholder="' + h(t('search_model')) + '" value="' + h(q) + '" autocomplete="off"></div>' +
+      '<input class="input" id="q" type="search" data-in="q" placeholder="' + h(t('search_model')) + '" aria-label="' + h(t('search_model')) + '" value="' + h(q) + '" autocomplete="off"></div>' +
       '<div class="row between" style="margin:0 0 10px"><span class="muted small" id="q-count"></span>' +
       '<button class="btn link small" data-act="demand-open">' + h(t('asked_missing')) + '</button></div>' +
       '<div id="grid">' + this.grid(s, q) + '</div>';
@@ -112,7 +112,7 @@ const Seller = {
       '<p class="muted small">' + h(t('intake_first_hint')) + '</p>';
     if (s.models.length) {
       html += '<h3>' + h(t('intake_existing')) + '</h3><div class="search" style="margin-bottom:10px">' + icon('search') +
-        '<input class="input" id="iq" type="search" data-in="iq" placeholder="' + h(t('search_model')) + '" value="' + h(q) + '" autocomplete="off"></div>' +
+        '<input class="input" id="iq" type="search" data-in="iq" placeholder="' + h(t('search_model')) + '" aria-label="' + h(t('search_model')) + '" value="' + h(q) + '" autocomplete="off"></div>' +
         '<div id="igrid">' + this.intakeList(s, q) + '</div>';
     }
     if (s.intakes && s.intakes.length) {
@@ -323,7 +323,7 @@ SHEETS.returns = function (d) {
   const s = App.state;
   const list = returnable(s, d.q);
   let body = '<p class="muted">' + h(t('return_pick')) + '</p><div class="search" style="margin-bottom:10px">' + icon('search') +
-    '<input class="input" id="rq" type="search" data-in="rq" value="' + h(d.q || '') + '" placeholder="' + h(t('search_model')) + '"></div><div id="rlist">' + returnList(list) + '</div>';
+    '<input class="input" id="rq" type="search" data-in="rq" value="' + h(d.q || '') + '" placeholder="' + h(t('search_model')) + '" aria-label="' + h(t('search_model')) + '"></div><div id="rlist">' + returnList(list) + '</div>';
   return { title: h(t('customer_return')), body };
 };
 function returnable(s, q) {

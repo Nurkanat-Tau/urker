@@ -403,7 +403,7 @@ const Owner = {
 
   allList(onlyNoCost) {
     const list = onlyNoCost ? this.noCostModels().sort((a, b) => this.totalStock(b.id) - this.totalStock(a.id) || a.name.localeCompare(b.name)) : this.listModels(App.ui.sq || '');
-    let html = onlyNoCost ? '<p class="muted small">' + h(t('nocost_hint')) + '</p>' : '<div class="search" style="margin-bottom:10px">' + icon('search') + '<input class="input" id="sq" type="search" data-in="sq" value="' + h(App.ui.sq || '') + '" placeholder="' + h(t('search_model')) + '"></div>';
+    let html = onlyNoCost ? '<p class="muted small">' + h(t('nocost_hint')) + '</p>' : '<div class="search" style="margin-bottom:10px">' + icon('search') + '<input class="input" id="sq" type="search" data-in="sq" value="' + h(App.ui.sq || '') + '" placeholder="' + h(t('search_model')) + '" aria-label="' + h(t('search_model')) + '"></div>';
     html += '<div class="row wrap-row" style="margin-bottom:10px"><button class="btn small" data-act="intake-new">' + icon('plus') + h(t('new_model')) + '</button></div>';
     html += '<div id="slist">' + this.modelCards(list) + '</div>';
     return html;
@@ -443,7 +443,7 @@ const Owner = {
       if (f === 'undo') list = list.filter(x => x.qty < 0 || /^Отмен/.test(x.status));
       list = list.slice().sort((a, b) => b.ts - a.ts);
       this._sales = list;
-      html += '<div class="search" style="margin-bottom:10px">' + icon('search') + '<input class="input" type="search" data-in="lq" value="' + h(App.ui.lq || '') + '" placeholder="' + h(t('search_sales')) + '"></div>';
+      html += '<div class="search" style="margin-bottom:10px">' + icon('search') + '<input class="input" type="search" data-in="lq" value="' + h(App.ui.lq || '') + '" placeholder="' + h(t('search_sales')) + '" aria-label="' + h(t('search_sales')) + '"></div>';
       html += list.length ? '<div id="lglist">' + this.salesList(list, App.ui.lq) + '</div>' : '<div class="card empty-box">' + h(t('no_sales_period')) + '</div>';
     } else if (seg === 'intakes') {
       const list = s.intakes.filter(p => this.inSpot(p)).sort((a, b) => (!!a.checked - !!b.checked) || b.ts - a.ts);

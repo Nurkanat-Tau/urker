@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.2.1';
+const APP_VERSION = '2.2.2';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -92,7 +92,13 @@ function t(key, vars) {
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : m));
   return s;
 }
-function errText(code) { const k = 'err_' + code; const s = t(k); return s === k ? t('err_unknown') : s; }
+// код ошибки может нести подробность после двоеточия: sheet_changed:Продажи
+function errText(code) {
+  code = String(code || '');
+  const i = code.indexOf(':'), k = 'err_' + (i > 0 ? code.slice(0, i) : code);
+  const s = t(k, { sheet: i > 0 ? code.slice(i + 1) : '' });
+  return s === k ? t('err_unknown') : s;
+}
 
 function h(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -901,6 +907,7 @@ SHEETS.net = function () {
   const [, label] = netState();
   const q = App.queue, f = App.failed;
   let body = '<p class="note' + (q.length ? ' warn' : ' ok') + '">' + h(label) + (App.lastOk ? '. ' + h(t('net_last', { when: agoLabel(App.lastOk) })) : '') + '</p>';
+  if (App.net === 'error' && App.netErr) body += '<p class="note bad">' + h(errText(App.netErr)) + '</p>';
   body += '<p class="muted small">' + h(t('net_explain')) + '</p>';
   if (q.length) body += '<h3>' + h(t('net_queue')) + '</h3><div class="list">' + q.map(op => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(op)) + '</div><div class="s">' + h(whenLabel(op.ts)) +
     (op.tries > 2 ? ', ' + h(t('net_tries', { n: op.tries })) : '') + '</div></div>' +

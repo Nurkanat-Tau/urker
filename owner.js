@@ -100,6 +100,8 @@ const Owner = {
   attention(s) {
     if (!s || !s.intakes) return [];
     const out = [];
+    // в Google Таблице сдвинули колонки — сервер остановил запись, пока их не вернут
+    if (/^sheet_changed/.test(App.netErr || '')) out.push({ n: 1, text: errText(App.netErr), act: 'net' });
     const unchecked = s.intakes.filter(p => !p.checked && this.inSpot(p));
     if (unchecked.length) out.push({ n: unchecked.length, text: t('att_intakes', { n: unchecked.length }), act: 'goto-log', v: 'intakes' });
     const unconf = s.cash.filter(c => c.kind === 'handover' && !c.confirmed && c.status !== 'rejected' && this.inSpot(c));

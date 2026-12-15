@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.2.1';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -780,7 +780,31 @@ SHEETS.copy = function (d) {
 
 // ─── события ─────────────────────────────────────────────
 
+// ─── значок на экране телефона ───────────────────────────
+// Android (Chrome): событие beforeinstallprompt — кнопка «Установить» в одно нажатие.
+// iPhone: такой кнопки нет — короткая подсказка «Поделиться → На экран „Домой“».
+// Без значка Safari может стереть данные сайта (вход и неотправленные записи) после недели без открытия.
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (App.token && !App.locked) render(); });
+window.addEventListener('appinstalled', () => { installEvt = null; LS.set('ss-installed', 1); if (App.token && !App.locked) render(); });
+function isStandalone() { return !!((window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone); }
+function installCard() {
+  if (isStandalone() || LS.get('ss-installed', 0) || Date.now() < (Number(LS.get('ss-install-later', 0)) || 0)) return '';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
+  if (!installEvt && !ios) return '';
+  return '<div class="card install-card"><b>' + h(t('install_card')) + '</b><p class="muted small" style="margin:6px 0 10px">' + h(installEvt ? t('install_card_sub') : t('install_ios')) + '</p>' +
+    '<div class="row">' + (installEvt ? '<button class="btn primary small" data-act="install-go">' + h(t('install_go')) + '</button>' : '') +
+    '<button class="btn small" data-act="install-later">' + h(t('install_later')) + '</button></div></div>';
+}
+
 const ACTS = {
+  async 'install-go'() {
+    const e = installEvt; if (!e) return;
+    installEvt = null;
+    try { e.prompt(); const c = await e.userChoice; if (c && c.outcome === 'accepted') LS.set('ss-installed', 1); } catch (err) {}
+    render();
+  },
+  'install-later'() { LS.set('ss-install-later', Date.now() + 14 * 86400e3); render(); },
   retry() { sync(); },
   net() { Sheet.open('net'); },
   close() { closeSheet(); },

@@ -152,6 +152,7 @@ const Owner = {
     let html = this.controls(true);
     const att = this.attention(s);
     if (att.length) html += '<div class="list" style="margin-bottom:16px">' + att.map(a => '<button class="item" data-act="' + a.act + '" data-v="' + h(a.v || '') + '"><span class="tag ' + (a.n ? 'bad' : 'warn') + '">!</span><div class="grow t" style="font-weight:400">' + h(a.text) + '</div></button>').join('') + '</div>';
+    html += installCard();
     if (!this.loaded()) return html + '<div class="card empty-box">' + h(t('loading')) + '</div>';
     const c = this.calc(r.from, r.to);
     const avgDisc = c.discPairs ? Math.round(c.disc / c.discPairs) : 0;

@@ -71,7 +71,7 @@ const Seller = {
     let pairsN = 0, sum = 0, cash = 0, kaspi = 0;
     live.forEach(x => { pairsN += x.qty; sum += x.sum; cash += cashPart(x); kaspi += kaspiPart(x); });
     const c = s.cash;
-    let html = '<h2>' + h(t('today')) + ', ' + h(dateLabel(today())) + '</h2>' +
+    let html = installCard() + '<h2>' + h(t('today')) + ', ' + h(dateLabel(today())) + '</h2>' +
       '<div class="stats"><div class="stat"><div class="l">' + h(t('sold')) + '</div><div class="v">' + h(pairs(pairsN)) + '</div></div>' +
       '<div class="stat"><div class="l">' + h(t('sum')) + '</div><div class="v">' + money(sum) + '</div></div>' +
       '<div class="stat"><div class="l">' + h(t('pay_cash')) + '</div><div class="v">' + money(cash) + '</div></div>' +

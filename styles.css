@@ -323,3 +323,4 @@ body.on-login #toast, body.has-sheet #toast { bottom: auto; top: calc(env(safe-a
 .sell-pay { min-height: 64px; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 17px; }
 .sell-pay span { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
 .sell-pay small { font-size: 13px; font-weight: 400; opacity: .9; }
+.sell-pay small { white-space: nowrap; }

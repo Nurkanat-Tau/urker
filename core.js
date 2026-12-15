@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.1.5';
+const APP_VERSION = '2.2.0';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -111,6 +111,10 @@ function normSize(v) {
   if (/^[0-9A-Za-zА-Яа-яЁё\-\/]{1,6}$/.test(s)) return s.toUpperCase();
   return '';
 }
+// оплата частями: продажа «наличными» с частью «из них Kaspi» (у возврата обе суммы отрицательные)
+function cashPart(x) { return x.pay === 'cash' ? x.sum - (Number(x.kaspi) || 0) : 0; }
+function kaspiPart(x) { return x.sum - cashPart(x); }
+function payLabel(x) { return x.pay === 'cash' && x.kaspi ? t('pay_split_n', { cash: money(Math.abs(cashPart(x))), kaspi: money(Math.abs(x.kaspi)) }) : t('pay_' + x.pay); }
 // поле суммы: пусто → '', иначе как digits() («7 000,50» → 7000)
 function amountIn(v) { return String(v == null ? '' : v).trim() === '' ? '' : digits(v); }
 function digits(v) { return Number(String(v == null ? '' : v).replace(/\s/g, '').replace(/[.,]\d{1,2}$/, '').replace(/\D/g, '')) || 0; }

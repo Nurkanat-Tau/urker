@@ -69,7 +69,7 @@ const Seller = {
   todayTab(s) {
     const live = s.sales.filter(x => !/^Отмен/.test(x.status));
     let pairsN = 0, sum = 0, cash = 0, kaspi = 0;
-    live.forEach(x => { pairsN += x.qty; sum += x.sum; if (x.pay === 'cash') cash += x.sum; else kaspi += x.sum; });
+    live.forEach(x => { pairsN += x.qty; sum += x.sum; cash += cashPart(x); kaspi += kaspiPart(x); });
     const c = s.cash;
     let html = '<h2>' + h(t('today')) + ', ' + h(dateLabel(today())) + '</h2>' +
       '<div class="stats"><div class="stat"><div class="l">' + h(t('sold')) + '</div><div class="v">' + h(pairs(pairsN)) + '</div></div>' +
@@ -100,7 +100,7 @@ const Seller = {
     else if (/^Возврат/.test(x.status)) tag = '<span class="tag warn">' + h(t('returned')) + '</span>';
     else if (ret) tag = '<span class="tag warn">' + h(t('return_word')) + '</span>';
     return '<button class="item' + (cancelled ? ' cancelled' : '') + '" data-act="sale-open" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
-      '<div class="s">' + h(timeOf(x.ts)) + ', ' + h(t('pay_' + x.pay)) + (x.user && x.userId !== App.me.id ? ', ' + h(x.user) : '') + '</div></div>' +
+      '<div class="s">' + h(timeOf(x.ts)) + ', ' + h(payLabel(x)) + (x.user && x.userId !== App.me.id ? ', ' + h(x.user) : '') + '</div></div>' +
       '<div class="r"><b class="num">' + money(x.sum) + '</b><br>' + tag + '</div></button>';
   },
 
@@ -180,16 +180,17 @@ const Seller = {
       if (op.op === 'sale') {
         const m = s.models.find(x => x.id === op.model);
         add(op.model, String(op.size), -1);
-        s.sales.unshift({ id: 'q:' + op.id, ts: op.ts, model: op.model, modelName: m ? title(m) : '', size: String(op.size), qty: 1, price: op.price, sum: op.price,
-          pay: op.pay, status: '', user: App.me.name, userId: App.me.id, pending: true });
-        if (op.pay === 'cash') { s.cash.sales += op.price; s.cash.balance += op.price; }
+        const row = { id: 'q:' + op.id, ts: op.ts, model: op.model, modelName: m ? title(m) : '', size: String(op.size), qty: 1, price: op.price, sum: op.price,
+          pay: op.pay === 'split' ? 'cash' : op.pay, kaspi: op.pay === 'split' ? Number(op.kaspi) || 0 : 0, status: '', user: App.me.name, userId: App.me.id, pending: true };
+        s.sales.unshift(row);
+        s.cash.sales += cashPart(row); s.cash.balance += cashPart(row);
         my(op.price, 1);
       } else if (op.op === 'cancel') {
         const sid = op.sale || (op.saleOp && ((App.refs || {})[op.saleOp] || 'q:' + op.saleOp));
         const x = s.sales.find(y => y.id === sid);
         if (x && !x.status) {
           x.status = 'Отменена'; add(x.model, x.size, x.qty > 0 ? 1 : -1);
-          if (x.pay === 'cash') s.cash.balance -= x.sum;
+          s.cash.sales -= cashPart(x); s.cash.balance -= cashPart(x);
           if (x.userId === App.me.id) my(-x.sum, -x.qty);
         }
       } else if (op.op === 'return') {
@@ -198,10 +199,13 @@ const Seller = {
           const price = op.price || x.price, pay = op.pay || x.pay;
           x.status = 'Возврат';
           add(x.model, x.size, 1);
-          s.sales.unshift({ id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price, sum: -price,
-            pay, status: '', user: App.me.name, userId: App.me.id, pending: true });
-          if (pay === 'cash') { s.cash.sales -= price; s.cash.balance -= price; }
-          my(-price, -1);
+          // возврат записывается на продавшего (как на сервере); оплата частями — возвращается так же
+          const k = pay === 'cash' && x.kaspi > 0 && !op.pay ? Math.min(x.kaspi, price) : 0;
+          const row = { id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price, sum: -price,
+            pay, kaspi: -k, status: '', user: x.user || App.me.name, userId: x.userId || App.me.id, by: App.me.name, pending: true };
+          s.sales.unshift(row);
+          s.cash.sales += cashPart(row); s.cash.balance += cashPart(row);
+          if (row.userId === App.me.id) my(-price, -1);
         }
       } else if (op.op === 'intake') {
         let mid = op.model;
@@ -277,7 +281,18 @@ function saleButton(d) {
   if (!d.size || !(d.price > 0)) return '<div id="sale-go"><button class="btn primary block" disabled>' + h(!d.size ? t('pick_size') : t('enter_price')) + '</button></div>';
   const b = (pay, ic, label) => '<button class="btn primary sell-pay" data-act="sale-go" data-pay="' + pay + '">' + icon(ic) +
     '<span>' + h(label) + '<small class="num">' + money(d.price) + '</small></span></button>';
-  return '<div id="sale-go" class="seg">' + b('cash', 'cash', t('pay_cash')) + b('kaspi', 'phone', t('pay_kaspi')) + '</div>';
+  if (!d.splitOpen) return '<div id="sale-go"><div class="seg">' + b('cash', 'cash', t('pay_cash')) + b('kaspi', 'phone', t('pay_kaspi')) + '</div>' +
+    '<button class="btn link small" style="margin-top:6px" data-act="split-open">' + h(t('pay_split_open')) + '</button></div>';
+  // оплата частями: сколько пришло на Kaspi, остальное — наличными
+  return '<div id="sale-go"><label class="field" style="margin-bottom:8px"><span>' + h(t('split_kaspi_q')) + '</span>' +
+    '<input class="input num" id="split-kaspi" inputmode="numeric" data-in="split-kaspi" value="' + h(d.kaspi || '') + '"></label>' +
+    '<div id="split-btn">' + splitButton(d) + '</div>' +
+    '<button class="btn link small" style="margin-top:6px" data-act="split-close">' + h(t('split_cancel')) + '</button></div>';
+}
+function splitButton(d) {
+  const k = Number(d.kaspi) || 0, ok = k > 0 && k < d.price;
+  return '<button class="btn primary block sell-pay" data-act="sale-go" data-pay="split"' + (ok ? '' : ' disabled') + '>' +
+    (ok ? '<span>' + h(t('sell_go')) + '<small class="num">' + h(t('pay_split_n', { cash: money(d.price - k), kaspi: money(k) })) + '</small></span>' : h(t('split_enter'))) + '</button>';
 }
 
 SHEETS.saleInfo = function (d) {
@@ -289,7 +304,7 @@ SHEETS.saleInfo = function (d) {
   let body = '<div class="card"><div class="kv"><span>' + h(t('when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
     '<div class="kv"><span>' + h(t('size')) + '</span><b>' + h(x.size) + '</b></div>' +
     '<div class="kv"><span>' + h(x.qty < 0 ? t('refunded') : t('price')) + '</span><b class="num">' + money(Math.abs(x.sum)) + '</b></div>' +
-    '<div class="kv"><span>' + h(t('payment')) + '</span><b>' + h(t('pay_' + x.pay)) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('payment')) + '</span><b>' + h(payLabel(x)) + '</b></div>' +
     '<div class="kv"><span>' + h(t('seller')) + '</span><b>' + h(x.user) + '</b></div>' +
     (x.status ? '<div class="kv"><span>' + h(t('status')) + '</span><b>' + h(/^Отмен/.test(x.status) ? t('cancelled') : t('returned')) + '</b></div>' : '') + '</div>';
   if (!cancelled && !/^Возврат/.test(x.status)) {
@@ -320,7 +335,7 @@ function returnable(s, q) {
 function returnList(list) {
   if (!list.length) return '<div class="empty-box">' + h(t('return_none')) + '</div>';
   return '<div class="list">' + list.slice(0, 80).map(x => '<button class="item" data-act="return-pick" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
-    '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(t('pay_' + x.pay)) + '</div></div><div class="r num"><b>' + money(x.sum) + '</b></div></button>').join('') + '</div>';
+    '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(payLabel(x)) + '</div></div><div class="r num"><b>' + money(x.sum) + '</b></div></button>').join('') + '</div>';
 }
 
 SHEETS.returnConfirm = function (d) {
@@ -332,13 +347,13 @@ SHEETS.returnConfirm = function (d) {
   let body;
   if (ex) {
     // обмен: деньги не двигаются — возврат старой пары и продажа новой по той же цене и оплате
-    body = '<p>' + h(t('exchange_text', { name: x.modelName, a: x.size, b: d.xsize, pay: t('pay_' + x.pay) })) + '</p>';
+    body = '<p>' + h(t('exchange_text', { name: x.modelName, a: x.size, b: d.xsize, pay: payLabel(x) })) + '</p>';
   } else {
     body = '<p>' + h(t('return_text', { name: x.modelName, size: x.size })) + '</p>' +
       '<div class="card"><div class="kv"><span>' + h(t('sold_when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
       '<div class="kv"><span>' + h(t('refund_sum')) + '</span><b class="num">' + money(x.price) + '</b></div>' +
-      '<div class="kv"><span>' + h(t('refund_how')) + '</span><b>' + h(t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi')) + '</b></div></div>' +
-      '<p class="muted small">' + h(x.pay === 'cash' ? t('return_note_cash') : t('return_note_kaspi')) + '</p>';
+      '<div class="kv"><span>' + h(t('refund_how')) + '</span><b>' + h(x.kaspi ? payLabel(x) : t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi')) + '</b></div></div>' +
+      '<p class="muted small">' + h(x.kaspi ? t('return_note_split') : x.pay === 'cash' ? t('return_note_cash') : t('return_note_kaspi')) + '</p>';
   }
   if (old) body += '<p class="note warn">' + h(t('return_too_old', { n: s.returnDays || 14 })) + '</p>';
   else if (m) {
@@ -523,9 +538,12 @@ Object.assign(ACTS, {
       if (!far && m.minPrice && d.price < m.minPrice && !(await ask(t('below_min_confirm', { min: money(m.minPrice) }), t('sell_anyway')))) return;
     } finally { d.busy = false; }
     if (!Sheet.cur || Sheet.cur.data !== d) return;
-    const op = enqueue({ op: 'sale', model: m.id, size: d.size, price: Math.round(d.price), pay: d.pay });
+    const price = Math.round(d.price), split = d.pay === 'split', k = split ? Math.round(Number(d.kaspi) || 0) : 0;
+    if (split && !(k > 0 && k < price)) return;
+    const op = enqueue(split ? { op: 'sale', model: m.id, size: d.size, price, pay: 'split', kaspi: k } : { op: 'sale', model: m.id, size: d.size, price, pay: d.pay });
     closeSheet();
-    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(d.price) + ', ' + t('pay_' + d.pay) }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
+    const how = split ? t('pay_split_n', { cash: money(price - k), kaspi: money(k) }) : t('pay_' + d.pay);
+    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(price) + ', ' + how }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
   },
   'sale-open'(el) { Sheet.open('saleInfo', { id: el.dataset.id }); },
   async 'sale-cancel'(el) {
@@ -543,8 +561,10 @@ Object.assign(ACTS, {
     const x = findSale(Sheet.cur.data.id); if (!x) return;
     enqueue({ op: 'return', sale: x.id });
     closeSheet();
-    toast(t('return_done_sum', { sum: money(x.price), how: t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
+    toast(t('return_done_sum', { sum: money(x.price), how: x.kaspi ? payLabel(x) : t(x.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
   },
+  'split-open'() { const d = Sheet.cur.data; d.splitOpen = true; d.pay = 'split'; document.getElementById('sale-go').outerHTML = saleButton(d); const el = document.getElementById('split-kaspi'); if (el) el.focus(); },
+  'split-close'() { const d = Sheet.cur.data; d.splitOpen = false; d.pay = ''; d.kaspi = ''; document.getElementById('sale-go').outerHTML = saleButton(d); },
   'exch-size'(el) { const d = Sheet.cur.data; d.xsize = el.dataset.v && d.xsize !== el.dataset.v ? el.dataset.v : ''; Sheet.refresh(); },
   async 'exchange-go'() {
     const d = Sheet.cur.data, x = findSale(d.id), s = App.state;
@@ -554,7 +574,7 @@ Object.assign(ACTS, {
     finally { d.busy = false; }
     if (!Sheet.cur || Sheet.cur.data !== d) return;
     const r = enqueue({ op: 'return', sale: x.id, note: t('exchange_note', { b: d.xsize }) });
-    enqueue({ op: 'sale', model: x.model, size: d.xsize, price: x.price, pay: x.pay, after: r.id });
+    enqueue(Object.assign({ op: 'sale', model: x.model, size: d.xsize, price: x.price, after: r.id }, x.kaspi > 0 ? { pay: 'split', kaspi: x.kaspi } : { pay: x.pay }));
     closeSheet();
     toast(t('exchange_done', { a: x.size, b: d.xsize }));
   },
@@ -690,6 +710,7 @@ Object.assign(INPUTS, {
     document.getElementById('cc-go').disabled = d.amount === '';
   },
   'extra-size'(el) { Sheet.cur.data.extraVal = el.value; },
+  'split-kaspi'(el) { const d = Sheet.cur.data; d.kaspi = digits(el.value); const b = document.getElementById('split-btn'); if (b) b.innerHTML = splitButton(d); },
   'cash-amount'(el) {
     const d = Sheet.cur.data; d.amount = digits(el.value);
     const b = document.querySelector('[data-act="cash-go"]');

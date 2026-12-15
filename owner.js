@@ -81,7 +81,7 @@ const Owner = {
       if (d < from || d > to || !this.inSpot(x)) return;
       if (/^Отмен/.test(x.status)) { r.cancelled++; return; }
       r.revenue += x.sum; r.pairs += x.qty;
-      if (x.pay === 'cash') r.cash += x.sum; else r.kaspi += x.sum;
+      r.cash += cashPart(x); r.kaspi += kaspiPart(x);
       if (x.cost > 0) { r.gross += x.sum - x.cost * x.qty; r.costKnownPairs += x.qty; } else r.costUnknownPairs += x.qty;
       if (x.qty < 0) r.returns++;
       if (x.qty > 0 && x.rec > 0) { r.disc += x.rec - x.price; r.discPairs++; }
@@ -92,7 +92,7 @@ const Owner = {
       const bs = r.bySeller[x.userId] = r.bySeller[x.userId] || { pairs: 0, sum: 0, name: x.user, disc: 0, discPairs: 0, returns: 0 };
       bs.pairs += x.qty; bs.sum += x.sum; if (x.qty > 0 && x.rec > 0) { bs.disc += x.rec - x.price; bs.discPairs++; } if (x.qty < 0) bs.returns++;
       const sp = r.bySpot[x.spot] = r.bySpot[x.spot] || { cash: 0, kaspi: 0, sum: 0, pairs: 0 };
-      sp.sum += x.sum; sp.pairs += x.qty; if (x.pay === 'cash') sp.cash += x.sum; else sp.kaspi += x.sum;
+      sp.sum += x.sum; sp.pairs += x.qty; sp.cash += cashPart(x); sp.kaspi += kaspiPart(x);
     });
     return r;
   },
@@ -191,7 +191,7 @@ const Owner = {
     s.sales.forEach(x => {
       const d = dayOf(x.ts);
       if (x.spot !== sp.id || d < r.from || d > r.to || /^Отмен/.test(x.status)) return;
-      if (x.pay === 'cash') cash += x.sum; else kaspi += x.sum;
+      cash += cashPart(x); kaspi += kaspiPart(x);
     });
     s.cash.forEach(c => {
       const d = dayOf(c.ts);
@@ -228,7 +228,7 @@ const Owner = {
     s.sales.forEach(x => {
       const d = dayOf(x.ts);
       if (!by[d] || !this.inSpot(x) || /^Отмен/.test(x.status)) return;
-      by[d][x.pay === 'cash' ? 'cash' : 'kaspi'] += x.sum;
+      by[d].cash += cashPart(x); by[d].kaspi += kaspiPart(x);
     });
     const W = Math.max(280, Math.min(560, (document.documentElement.clientWidth || 375) - (window.innerWidth >= 900 ? 160 : 66)));
     const max = Math.max(1, ...days.map(d => by[d].cash + by[d].kaspi));
@@ -501,7 +501,7 @@ const Owner = {
     let tag = cancelled ? '<span class="tag">' + h(t('cancelled')) + '</span>' : x.qty < 0 ? '<span class="tag warn">' + h(t('return_word')) + '</span>' : /^Возврат/.test(x.status) ? '<span class="tag warn">' + h(t('returned')) + '</span>' :
       below ? '<span class="tag bad">' + h(t('below_min_tag')) + '</span>' : diff ? '<span class="tag">' + (diff > 0 ? '+' : '') + money(diff) + '</span>' : '';
     return '<button class="item' + (cancelled ? ' cancelled' : '') + '" data-act="osale-open" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
-      '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(x.user) + (x.by && x.by !== x.user ? ' (' + h(t('by_who', { name: x.by })) + ')' : '') + ', ' + h(t('pay_' + x.pay)) + (App.ui.spot ? '' : ', ' + h(this.spotName(x.spot))) + '</div>' +
+      '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(x.user) + (x.by && x.by !== x.user ? ' (' + h(t('by_who', { name: x.by })) + ')' : '') + ', ' + h(payLabel(x)) + (App.ui.spot ? '' : ', ' + h(this.spotName(x.spot))) + '</div>' +
       (x.late ? '<div class="s warn-text">' + h(t('late_saved')) + '</div>' : '') + '</div>' +
       '<div class="r"><b class="num">' + money(x.sum) + '</b><br>' + tag + '</div></button>';
   },
@@ -565,7 +565,8 @@ const Owner = {
         const x = s.sales.find(y => y.id === op.sale);
         if (x && !x.status) {
           x.status = 'Возврат';
-          s.sales.unshift(Object.assign({}, x, { id: 'q:' + op.id, ts: op.ts, qty: -1, price: op.price || x.price, sum: -(op.price || x.price), pay: op.pay || x.pay, status: '', ref: x.id, by: App.me.name, pending: true }));
+          const price = op.price || x.price, pay = op.pay || x.pay, k = pay === 'cash' && x.kaspi > 0 && !op.pay ? Math.min(x.kaspi, price) : 0;
+          s.sales.unshift(Object.assign({}, x, { id: 'q:' + op.id, ts: op.ts, qty: -1, price, sum: -price, pay, kaspi: -k, status: '', ref: x.id, by: App.me.name, pending: true }));
         }
       }
       else if (op.op === 'count') {
@@ -719,7 +720,7 @@ SHEETS.osale = function (d) {
     '<div class="kv"><span>' + h(t('rec_price')) + '</span><b class="num">' + money(x.rec) + '</b></div>' +
     '<div class="kv"><span>' + h(x.qty < 0 ? t('refunded') : t('price')) + '</span><b class="num">' + money(Math.abs(x.sum)) + '</b></div>' +
     (m && m.minPrice ? '<div class="kv"><span>' + h(t('min_price')) + '</span><b class="num">' + money(m.minPrice) + '</b></div>' : '') +
-    '<div class="kv"><span>' + h(t('payment')) + '</span><b>' + h(t('pay_' + x.pay)) + '</b></div>' +
+    '<div class="kv"><span>' + h(t('payment')) + '</span><b>' + h(payLabel(x)) + '</b></div>' +
     (x.cost ? '<div class="kv"><span>' + h(t('profit_pair')) + '</span><b class="num">' + money(x.sum - x.cost * x.qty) + '</b></div>' : '') +
     (x.status ? '<div class="kv"><span>' + h(t('status')) + '</span><b>' + h(x.status) + '</b></div>' : '') +
     (x.note ? '<div class="kv"><span>' + h(t('comment')) + '</span><b>' + h(x.note) + '</b></div>' : '') + '</div>';
@@ -735,8 +736,9 @@ SHEETS.oreturn = function (d) {
     '<label class="field"><span>' + h(t('refund_sum_max', { max: money(x.price) })) + '</span><input class="input num" id="oret-price" inputmode="numeric" data-in="oret-price" value="' + h(d.price) + '"></label>' +
     '<div class="field-label">' + h(t('refund_how')) + '</div><div class="seg">' +
     '<button data-act="oret-pay" data-v="cash" aria-pressed="' + (d.pay === 'cash') + '">' + icon('cash') + h(t('pay_cash')) + '</button>' +
-    '<button data-act="oret-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button></div>' +
-    (d.pay !== x.pay ? '<p class="note warn">' + h(t('refund_other_method')) + '</p>' : '') +
+    '<button data-act="oret-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button>' +
+    (x.kaspi ? '<button data-act="oret-pay" data-v="split" aria-pressed="' + (d.pay === 'split') + '">' + h(t('pay_split')) + '</button>' : '') + '</div>' +
+    (d.pay !== (x.kaspi ? 'split' : x.pay) ? '<p class="note warn">' + h(t('refund_other_method')) + '</p>' : '') +
     '<div class="foot"><button class="btn primary block" data-act="oreturn-go">' + h(t('return_go')) + '</button></div>';
   return { title: h(t('customer_return')), body };
 };
@@ -932,14 +934,15 @@ Object.assign(ACTS, {
     closeSheet(); toast(t('revoked'));
   },
   'pf-gen'() { Sheet.cur.data.pin = randomPin(); Sheet.refresh(); },
-  'oreturn-open'(el) { const x = App.state.sales.find(y => y.id === el.dataset.id); if (x) Sheet.open('oreturn', { id: x.id, price: x.price, pay: x.pay }); },
+  'oreturn-open'(el) { const x = App.state.sales.find(y => y.id === el.dataset.id); if (x) Sheet.open('oreturn', { id: x.id, price: x.price, pay: x.kaspi ? 'split' : x.pay }); },
   'oret-pay'(el) { Sheet.cur.data.pay = el.dataset.v; Sheet.refresh(); },
   async 'oreturn-go'() {
     const d = Sheet.cur.data, x = App.state.sales.find(y => y.id === d.id); if (!x) return;
     const price = Math.round(Number(d.price) || 0);
     if (!(price > 0) || price > x.price) { toast(t('refund_bad', { max: money(x.price) }), { bad: true }); return; }
-    enqueue({ op: 'return', sale: x.id, price, pay: d.pay });
-    closeSheet(); toast(t('return_done_sum', { sum: money(price), how: t(d.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
+    // «частями» — без pay: сервер вернёт так же, как платили
+    enqueue(d.pay === 'split' ? { op: 'return', sale: x.id, price } : { op: 'return', sale: x.id, price, pay: d.pay });
+    closeSheet(); toast(t('return_done_sum', { sum: money(price), how: d.pay === 'split' ? t('pay_split') : t(d.pay === 'cash' ? 'refund_cash' : 'refund_kaspi') }));
   },
 });
 

@@ -279,7 +279,7 @@ SHEETS.saleInfo = function (d) {
 SHEETS.returns = function (d) {
   const s = App.state;
   const q = (d.q || '').toLowerCase();
-  const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat(s.recent || [])
+  const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat((s.recent || []).filter(x => !x.status && !x.pending))
     .filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
   let body = '<p class="muted">' + h(t('return_pick')) + '</p><div class="search" style="margin-bottom:10px">' + icon('search') +
     '<input class="input" id="rq" type="search" data-in="rq" value="' + h(d.q || '') + '" placeholder="' + h(t('search_model')) + '"></div><div id="rlist">' + returnList(list) + '</div>';
@@ -586,7 +586,7 @@ Object.assign(INPUTS, {
   rq(el) {
     const d = Sheet.cur.data; d.q = el.value;
     const s = App.state, q = el.value.toLowerCase();
-    const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat(s.recent || []).filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
+    const list = s.sales.filter(x => x.qty > 0 && !x.status && !x.pending).concat((s.recent || []).filter(x => !x.status && !x.pending)).filter(x => !q || (x.modelName + ' ' + x.size).toLowerCase().includes(q));
     document.getElementById('rlist').innerHTML = returnList(list);
   },
   'sale-price'(el) {

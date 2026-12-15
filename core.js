@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -39,14 +39,32 @@ const App = {
 const Q = {
   key: id => 'ss-queue:' + id,
   fkey: id => 'ss-failed:' + id,
+  base: [],   // id операций, какими мы их последний раз прочитали/записали (чтобы видеть изменения из другой вкладки)
   load() {
-    if (!App.me) { App.queue = []; App.failed = []; return; }
+    if (!App.me) { App.queue = []; App.failed = []; Q.base = []; return; }
     App.queue = LS.get(Q.key(App.me.id), []);
     App.failed = LS.get(Q.fkey(App.me.id), []);
+    Q.base = App.queue.map(o => o.id);
+  },
+  // Приложение могли открыть второй раз (значок + вкладка браузера). Перед записью берём то,
+  // что добавила или уже отправила другая вкладка, — иначе одна вкладка затрёт записи другой.
+  fresh() {
+    if (!App.me) return false;
+    const disk = LS.get(Q.key(App.me.id), []);
+    if (!Array.isArray(disk)) return false;
+    const base = new Set(Q.base), diskIds = new Set(disk.map(o => o.id)), mine = new Set(App.queue.map(o => o.id));
+    const added = disk.filter(o => !base.has(o.id) && !mine.has(o.id));
+    const removed = new Set(Q.base.filter(id => !diskIds.has(id) && !App.sending.has(id)));
+    Q.base = disk.map(o => o.id);
+    if (!added.length && !removed.size) return false;
+    App.queue = App.queue.filter(o => !removed.has(o.id)).concat(added).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    return true;
   },
   save() {
     if (!App.me) return true;
+    Q.fresh();
     const ok = LS.set(Q.key(App.me.id), App.queue);
+    Q.base = App.queue.map(o => o.id);
     Q.index();
     return ok;
   },
@@ -249,9 +267,10 @@ function resolveApi() {
   return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u) ? u : '';
 }
 
-async function post(body, timeout) {
+async function post(body, timeout, signal) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeout || 30000);
+  if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', () => ctl.abort()); }
   try {
     const r = await fetch(App.api, {
       method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -269,7 +288,7 @@ async function post(body, timeout) {
   } finally { clearTimeout(timer); }
 }
 
-let syncing = null, syncAgain = false, busyTimer = 0;
+let syncing = null, syncAgain = false, busyTimer = 0, syncCtl = null;
 function sync() {
   if (syncing) { syncAgain = true; return syncing; }
   syncing = doSync().finally(() => {
@@ -282,15 +301,17 @@ function sync() {
 async function doSync() {
   if (!App.token || !App.api || !App.me) return;
   const token = App.token, me = App.me.id;
+  if (Q.fresh()) { recompute(); render(); }
   const ops = App.queue.slice(0, BATCH);
   ops.forEach(op => App.sending.add(op.id));
   const prevNet = App.net;
   App.net = 'sending'; renderNet();
   let changed = false;
+  const ctl = new AbortController(); syncCtl = ctl;
   try {
     const body = { a: 'sync', t: token, ops, sentAt: Date.now() };
     if (App.me.role === 'owner') body.report = Owner.range();
-    const j = await post(body, ops.length ? 60000 : 30000);
+    const j = await post(body, ops.length ? 60000 : 30000, ctl.signal);
     if (App.token !== token || !App.me || App.me.id !== me) return; // пока ждали ответа, человек вышел
     if (!j.ok) {
       App.net = 'error'; App.netErr = j.err || '';
@@ -303,10 +324,12 @@ async function doSync() {
       if (App.queue.length && ops.length === BATCH) syncAgain = true;
     }
   } catch (e) {
+    if (App.token !== token || !App.me || App.me.id !== me) return; // вход сменился — этот ответ уже не нужен
     App.net = e.net ? 'offline' : 'error';
     App.netErr = e.net ? '' : String(e.message || e);
   } finally {
     ops.forEach(op => App.sending.delete(op.id));
+    if (syncCtl === ctl) syncCtl = null;
   }
   if (changed || !App.state) { recompute(); render(); }
   else if (App.net !== prevNet || ops.length) renderNet();
@@ -336,7 +359,7 @@ function handleResults(ops, results) {
     } else {
       // сбой на сервере: операция остаётся в очереди и уйдёт со следующей попыткой — ничего не теряем
       const q = App.queue.find(x => x.id === op.id);
-      if (q) q.tries = (q.tries || 0) + 1;
+      if (q) { q.tries = (q.tries || 0) + 1; q.lastErr = r.err || 'server'; }
     }
   });
   if (!drop.size && !errors.length) { Q.save(); return false; }
@@ -422,10 +445,29 @@ async function login(pin) {
   if (!prev || prev.id !== j.me.id) { App.server = null; App.serverKey = ''; App.state = null; App.tab = null; App.ui = {}; LS.del('ss-state'); }
   if (oldToken && oldToken !== j.token) post({ a: 'logout', t: oldToken }, 8000).catch(() => {});
   Q.load();
+  migrateLegacy();
   App.locked = false; markActive(true);
   recompute();
-  try { await doSync(); } catch (e) {}
+  // Пока экран был закрыт, могла идти отправка со старым входом. Её прерываем и ждём, чтобы одни и те же
+  // записи не ушли двумя запросами сразу (сервер повторы отсеет, но «отменить» тогда может не сработать).
+  if (syncing) { if (syncCtl) syncCtl.abort(); try { await syncing; } catch (e) {} }
+  sync(); // не ждём: экран открывается сразу, данные подтянутся
   return j;
+}
+
+// Старая версия (1.x) хранила одну очередь на телефон. Переносим её первому, кто войдёт, —
+// так она и уходила раньше; отклонённое сервером будет видно в «Связь и отправка».
+function migrateLegacy() {
+  if (!App.me) return;
+  const legacy = LS.get('ss-queue', null), lf = LS.get('ss-failed', null);
+  if (Array.isArray(legacy) && legacy.length) {
+    const have = new Set(App.queue.map(o => o.id));
+    App.queue = App.queue.concat(legacy.filter(op => op && op.id && !have.has(op.id)).map(op => Object.assign({ by: App.me.id }, op)));
+    Q.save();
+  }
+  if (Array.isArray(lf) && lf.length) { App.failed = lf.concat(App.failed).slice(0, 30); Q.saveFailed(); }
+  if (legacy != null) LS.del('ss-queue');
+  if (lf != null) LS.del('ss-failed');
 }
 
 async function logout() {
@@ -649,6 +691,14 @@ const ACTS = {
   'pin-del'() { if (pinBusy) return; pinBuf = pinBuf.slice(0, -1); App.ui.pinMsg = ''; render(); },
   logout() { logout(); },
   'not-me'() { App.locked = false; endSession(); },
+  // запись, которую сервер раз за разом не может принять, можно отложить в «Сервер не принял» (там есть «Повторить»)
+  'park-op'(el) {
+    const op = App.queue.find(x => x.id === el.dataset.id);
+    if (!op || App.sending.has(op.id)) return;
+    unqueue(op.id);
+    App.failed = [{ op, err: 'server', at: Date.now() }].concat(App.failed).slice(0, 30); Q.saveFailed();
+    recompute(); render(); Sheet.refresh();
+  },
   'clear-failed'() { App.failed = []; Q.saveFailed(); Sheet.refresh(); render(); },
   'retry-failed'(el) {
     const x = App.failed[Number(el.dataset.i)]; if (!x) return;
@@ -696,7 +746,8 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape' && Sheet.cur && !document.querySelector('[role=alertdialog]')) closeSheet();
 });
-['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (App.token && !App.locked) markActive(); }, { passive: true }));
+// Сначала проверяем, не пора ли спросить PIN (экран мог быть открыт весь день), и только потом отмечаем активность.
+['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (!App.token || App.locked) return; checkLock(); if (!App.locked) markActive(); }, { passive: true, capture: true }));
 
 // Окно «связь»: что не отправлено, что отклонено
 SHEETS.net = function () {
@@ -705,7 +756,8 @@ SHEETS.net = function () {
   let body = '<p class="note' + (q.length ? ' warn' : ' ok') + '">' + h(label) + (App.lastOk ? '. ' + h(t('net_last', { when: agoLabel(App.lastOk) })) : '') + '</p>';
   body += '<p class="muted small">' + h(t('net_explain')) + '</p>';
   if (q.length) body += '<h3>' + h(t('net_queue')) + '</h3><div class="list">' + q.map(op => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(op)) + '</div><div class="s">' + h(whenLabel(op.ts)) +
-    (op.tries > 2 ? ', ' + h(t('net_tries', { n: op.tries })) : '') + '</div></div></div>').join('') + '</div>';
+    (op.tries > 2 ? ', ' + h(t('net_tries', { n: op.tries })) : '') + '</div></div>' +
+    (op.tries >= 5 && !App.sending.has(op.id) ? '<button class="btn small" data-act="park-op" data-id="' + h(op.id) + '">' + h(t('net_park')) + '</button>' : '') + '</div>').join('') + '</div>';
   if (f.length) body += '<h3>' + h(t('net_failed')) + '</h3><p class="muted small">' + h(t('net_failed_hint')) + '</p><div class="list">' + f.map((x, i) => '<div class="item"><div class="grow"><div class="t">' + h(opLabel(x.op)) + '</div><div class="s">' + h(whenLabel(x.op.ts)) + '</div><div class="s bad">' + h(errText(x.err)) + '</div></div>' +
     (/^(busy|server|unknown_op)$/.test(x.err) ? '<button class="btn small" data-act="retry-failed" data-i="' + i + '">' + h(t('retry')) + '</button>' : '') + '</div>').join('') + '</div>' +
     '<button class="btn link" data-act="clear-failed">' + h(t('clear_list')) + '</button>';
@@ -737,6 +789,7 @@ function schedulePoll() {
   clearTimeout(pollTimer);
   const ms = App.me ? POLL[App.me.role] || POLL.seller : POLL.seller;
   pollTimer = setTimeout(() => {
+    checkLock();
     if (document.visibilityState === 'visible' && App.token && !App.locked && navigator.onLine !== false) sync();
     else if (App.token && App.queue.length && navigator.onLine !== false) sync(); // неотправленное — отправляем и в фоне
     schedulePoll();
@@ -745,13 +798,9 @@ function schedulePoll() {
 
 function start() {
   App.api = resolveApi();
-  // старая версия хранила одну общую очередь — переносим её владельцу текущего входа
-  const legacy = LS.get('ss-queue', null);
-  if (legacy) {
-    if (App.me && legacy.length) { const mine = LS.get(Q.key(App.me.id), []); LS.set(Q.key(App.me.id), mine.concat(legacy.map(op => Object.assign({ by: App.me.id }, op)))); }
-    LS.del('ss-queue'); LS.del('ss-failed');
-  }
   Q.load();
+  // старая версия хранила одну общую очередь — переносим её тому, кто вошёл; если никто — ждём входа
+  migrateLegacy();
   if (App.server) App.serverKey = stateKey(App.server);
   checkLock();
   recompute();
@@ -770,13 +819,15 @@ function start() {
   // Другая вкладка вошла/вышла — подхватываем, чтобы не отправить чужое под своим входом.
   window.addEventListener('storage', e => {
     if (e.key === 'ss-token' && (e.newValue ? JSON.parse(e.newValue) : '') !== App.token) location.reload();
+    else if (App.me && e.key === Q.key(App.me.id) && Q.fresh()) { recompute(); render(); }
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const hadWorker = !!navigator.serviceWorker.controller; // при первой установке «новая версия» не показываем
     navigator.serviceWorker.register('sw.js').then(reg => {
       // новая версия приложения установилась — предложить обновить экран
       reg.addEventListener('updatefound', () => {
         const w = reg.installing;
-        if (w) w.addEventListener('statechange', () => { if (w.state === 'activated' && navigator.serviceWorker.controller) toast(t('update_ready'), { action: t('update_now'), fn: () => location.reload(), ms: 20000 }); });
+        if (w) w.addEventListener('statechange', () => { if (w.state === 'activated' && hadWorker) toast(t('update_ready'), { action: t('update_now'), fn: () => location.reload(), ms: 20000 }); });
       });
     }).catch(() => {});
   }

@@ -91,7 +91,7 @@ const Owner = {
     });
     // отмены и возвраты продавцов за 2 дня — так из кассы чаще всего «уходят» деньги
     const since = Date.now() - 2 * DAY;
-    const undo = s.sales.filter(x => x.ts >= since && this.inSpot(x) && x.userId !== App.me.id && (x.qty < 0 || (/^Отмен/.test(x.status) && x.status.indexOf(App.me.name) < 0)));
+    const undo = s.sales.filter(x => x.ts >= since && this.inSpot(x) && x.userId !== App.me.id && (x.qty < 0 || (/^Отмен/.test(x.status) && x.status !== 'Отменена: ' + App.me.name)));
     if (undo.length) out.push({ n: 0, text: t('att_undo', { n: undo.length, sum: money(undo.reduce((a, x) => a + Math.abs(x.price || 0), 0)) }), act: 'goto-undo' });
     if (s.security && s.security.locked) out.push({ n: 1, text: t('att_locked'), act: 'goto-more' });
     else if (s.security && s.security.failsToday >= 5) out.push({ n: 0, text: t('att_fails', { n: s.security.failsToday }), act: 'goto-more' });
@@ -492,11 +492,11 @@ const Owner = {
       else if (op.op === 'revoke') { s.sessions = (s.sessions || []).filter(x => op.session ? x.id !== op.session : (x.person !== op.person || x.current)); }
       else if (op.op === 'check') { const p = s.intakes.find(x => x.id === op.intake); if (p) { p.checked = 'да'; if (op.sizes) { p.sizes = op.sizes; p.pairs = Object.values(op.sizes).reduce((a, b) => a + b, 0); } } }
       else if (op.op === 'model') { const m = s.models.find(x => x.id === op.model); if (m) Object.keys(op.fields).forEach(k => { if (k !== 'photo') m[k] = op.fields[k]; }); }
-      else if (op.op === 'cancel') { const x = s.sales.find(y => y.id === op.sale); if (x) x.status = 'Отменена'; }
+      else if (op.op === 'cancel') { const x = s.sales.find(y => y.id === op.sale); if (x) x.status = 'Отменена: ' + App.me.name; }
       else if (op.op === 'person') {
         const data = Object.assign({}, op.person); delete data.pin;
-        const p = s.people.find(x => x.id === data.id);
-        if (p) Object.assign(p, data); else s.people.push(Object.assign({ id: 'q:' + op.id }, data));
+        const p = data.id ? s.people.find(x => x.id === data.id) : null;
+        if (p) Object.assign(p, data); else s.people.push(Object.assign({}, data, { id: 'q:' + op.id, pending: true }));
       }
       else if (op.op === 'spot') { const sp = s.spots.find(x => x.id === op.spotData.id); if (sp) Object.assign(sp, op.spotData); }
       else if (op.op === 'cash') { s.cash.unshift({ id: 'q:' + op.id, ts: op.ts, spot: op.spot, user: App.me.name, kind: op.kind, amount: op.amount, how: op.how || '', note: op.note || '', confirmed: true, status: 'ok' }); }
@@ -793,6 +793,8 @@ Object.assign(ACTS, {
     closeSheet(); toast(t('cancelled_done'));
   },
   'person-open'(el) {
+    // человек, которого только что добавили и ещё не отправили, — пока не открываем (у него нет номера на сервере)
+    if (/^q:/.test(el.dataset.id || '')) { toast(t('wait_sync')); return; }
     const p = el.dataset.id ? App.state.people.find(x => x.id === el.dataset.id) : { role: 'seller', spot: App.state.spots[0] && App.state.spots[0].id, active: true };
     Sheet.open('person', { p: Object.assign({}, p), pin: '' });
   },

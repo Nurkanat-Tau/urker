@@ -1,7 +1,7 @@
 // Офлайн: оболочка приложения хранится на телефоне. Запросы к Google (POST) не трогаем.
 // Страница — сначала из сети (чтобы новая версия приходила сразу), без сети — из памяти.
 // Файлы с меткой версии (?v=…) не меняются — их берём из памяти.
-const VERSION = '2.0.0';
+const VERSION = '2.0.1';
 const CACHE = 'shoe-app-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css?v=' + VERSION, 'config.js?v=' + VERSION, 'i18n.js?v=' + VERSION, 'core.js?v=' + VERSION,
   'seller.js?v=' + VERSION, 'owner.js?v=' + VERSION, 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
@@ -26,7 +26,9 @@ self.addEventListener('fetch', e => {
         const timer = setTimeout(() => ctl.abort(), 4000); // плохая связь — не ждём, берём из памяти
         const r = await fetch(req, { signal: ctl.signal, cache: 'no-cache' });
         clearTimeout(timer);
-        if (r.ok) c.put('index.html', r.clone());
+        // в память кладём только сам экран приложения, а не любую страницу сайта (404.html и т. п.)
+        const path = new URL(req.url).pathname.replace(/^.*\//, '');
+        if (r.ok && (path === '' || path === 'index.html') && /text\/html/.test(r.headers.get('content-type') || '')) c.put('index.html', r.clone());
         return r;
       } catch (err) {
         return (await c.match('index.html')) || (await c.match('./')) || Response.error();

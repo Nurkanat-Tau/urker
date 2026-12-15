@@ -286,6 +286,8 @@ const Owner = {
     html += '<div class="stats"><div class="stat hero"><div class="l">' + h(t('stock_total')) + '</div><div class="v">' + h(pairs(total)) + '</div></div>' +
       '<div class="stat"><div class="l">' + h(t('stock_cost')) + '</div><div class="v">' + money(costV) + '</div><div class="d">' + (noCost ? h(t('without_cost', { n: pairs(noCost) })) : '') + '</div></div>' +
       '<div class="stat"><div class="l">' + h(t('stock_price')) + '</div><div class="v">' + money(priceV) + '</div></div></div>';
+    // мало моделей — подсказка: остатки удобнее вписать в таблицу на компьютере
+    if (s.models.length < 15) html += '<p class="note small" style="margin-top:12px">' + h(t('stock_input_hint')) + '</p>';
     html += '<div class="chips" style="margin-top:14px">' + [['buy', t('seg_buy')], ['all', t('seg_all')], ['slow', t('seg_slow')], ['nocost', t('seg_nocost')]].map(([id, l]) =>
       '<button class="chip" data-act="stock-seg" data-v="' + id + '" aria-pressed="' + (seg === id) + '">' + h(l) + '</button>').join('') + '</div>';
     if (seg === 'buy') html += this.buyList();

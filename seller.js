@@ -247,14 +247,12 @@ SHEETS.sale = function (d) {
       ' <button class="btn link small" data-act="demand-from-sale">' + h(t('record_demand')) + '</button></div>';
   }
   body += '<div class="field-label" style="margin-top:16px">' + h(t('sold_for')) + '</div><div class="stepper">' +
-    '<button data-act="price-step" data-v="-100" aria-label="−100">−</button>' +
+    '<button data-act="price-step" data-v="-500" aria-label="−500">−</button>' +
     '<input class="input num" id="sale-price" inputmode="numeric" data-in="sale-price" value="' + (price || '') + '" aria-label="' + h(t('sold_for')) + '">' +
-    '<button data-act="price-step" data-v="100" aria-label="+100">+</button></div>';
+    '<button data-act="price-step" data-v="500" aria-label="+500">+</button></div>';
   body += '<div id="price-warn">' + priceWarn(m, price) + '</div>';
-  body += '<div class="field-label" style="margin-top:16px">' + h(t('payment')) + '</div><div class="seg">' +
-    '<button data-act="pick-pay" data-v="cash" aria-pressed="' + (d.pay === 'cash') + '">' + icon('cash') + h(t('pay_cash')) + '</button>' +
-    '<button data-act="pick-pay" data-v="kaspi" aria-pressed="' + (d.pay === 'kaspi') + '">' + icon('phone') + h(t('pay_kaspi')) + '</button></div>';
-  body += '<div class="foot">' + saleButton(d) + '</div>';
+  // оплата и продажа — одним нажатием: «Наличные» или «Kaspi»
+  body += '<div class="field-label" style="margin-top:16px">' + h(t('sell_how')) + '</div><div class="foot">' + saleButton(d) + '</div>';
   return { title: h(m.name), body };
 };
 
@@ -265,9 +263,10 @@ function priceWarn(m, price) {
   return '';
 }
 function saleButton(d) {
-  const ready = d.size && d.pay && d.price > 0;
-  return '<button class="btn primary block" id="sale-go" data-act="sale-go"' + (ready ? '' : ' disabled') + '>' +
-    h(ready ? t('sell_for', { sum: money(d.price) }) : !d.size ? t('pick_size') : !d.pay ? t('pick_pay') : t('enter_price')) + '</button>';
+  if (!d.size || !(d.price > 0)) return '<div id="sale-go"><button class="btn primary block" disabled>' + h(!d.size ? t('pick_size') : t('enter_price')) + '</button></div>';
+  const b = (pay, ic, label) => '<button class="btn primary sell-pay" data-act="sale-go" data-pay="' + pay + '">' + icon(ic) +
+    '<span>' + h(label) + '<small class="num">' + money(d.price) + '</small></span></button>';
+  return '<div id="sale-go" class="seg">' + b('cash', 'cash', t('pay_cash')) + b('kaspi', 'phone', t('pay_kaspi')) + '</div>';
 }
 
 SHEETS.saleInfo = function (d) {
@@ -481,6 +480,7 @@ Object.assign(ACTS, {
   },
   async 'sale-go'(el) {
     const d = Sheet.cur.data, s = App.state, m = findModel(d.model) || d.m;
+    if (el && el.dataset && el.dataset.pay) d.pay = el.dataset.pay;
     if (!m || !d.size || !d.pay || !(d.price > 0) || d.busy) return;
     d.busy = true; // двойное нажатие — одна продажа
     try {
@@ -493,7 +493,7 @@ Object.assign(ACTS, {
     if (!Sheet.cur || Sheet.cur.data !== d) return;
     const op = enqueue({ op: 'sale', model: m.id, size: d.size, price: Math.round(d.price), pay: d.pay });
     closeSheet();
-    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(d.price) }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
+    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(d.price) + ', ' + t('pay_' + d.pay) }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
   },
   'sale-open'(el) { Sheet.open('saleInfo', { id: el.dataset.id }); },
   async 'sale-cancel'(el) {

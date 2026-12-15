@@ -165,8 +165,8 @@ const Seller = {
     s.cash.list = s.cash.list || [];
     s.my = s.my || {};
     // данные с сервера за прошлый день (телефон без связи после полуночи): вчерашние продажи — в «недавние», итоги дня — с нуля
-    const td = today();
-    if (s.today && s.today !== td) {
+    const td = serverToday();
+    if (s.today && s.today < td) {
       s.recent = s.sales.filter(x => x.qty > 0 && !x.status).concat(s.recent);
       s.sales = [];
       s.my.todaySum = 0; s.my.todayPairs = 0;

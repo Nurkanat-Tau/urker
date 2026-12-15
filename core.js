@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.1.4';
+const APP_VERSION = '2.1.5';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -28,7 +28,7 @@ const App = {
   sending: new Set(),                 // id операций, которые сейчас в пути
   refs: LS.get('ss-refs', {}),        // id операции → номер документа (S-0012)
   state: null,                        // server + очередь (то, что видит человек)
-  net: 'idle', netErr: '', lastOk: LS.get('ss-last-ok', 0), serverVersion: '',
+  net: 'idle', netErr: '', lastOk: LS.get('ss-last-ok', 0), serverVersion: '', clockOff: LS.get('ss-clock-off', 0),
   active: LS.get('ss-active', Date.now()), locked: false,
   tab: null, ui: {},
 };
@@ -136,6 +136,8 @@ function dayOf(ts) { return new Date(Number(ts) + TZ_H * 3600e3).toISOString().s
 function dayStart(day) { return Date.parse(day + 'T00:00:00Z') - TZ_H * 3600e3; }
 function addDays(day, n) { return dayOf(dayStart(day) + n * DAY + 3600e3); }
 function today() { return dayOf(Date.now()); }
+// «сегодня» по часам сервера: телефон может спешить или отставать (важно около полуночи)
+function serverToday() { return dayOf(Date.now() + (Number(App.clockOff) || 0)); }
 function timeOf(ts) { const d = new Date(Number(ts) + TZ_H * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); }
 function dateLabel(day, withYear) {
   const [y, m, d] = day.split('-').map(Number);
@@ -445,6 +447,8 @@ function stateKey(state) {
 }
 
 function setServer(state) {
+  // разница часов телефона и сервера (для «какой сейчас день» без связи); сохраняется — нужна и после перезапуска
+  if (state && state.now > 0) { App.clockOff = state.now - Date.now(); LS.set('ss-clock-off', App.clockOff); }
   const key = stateKey(state);
   if (key === App.serverKey && App.server) return false;
   App.server = state; App.serverKey = key;

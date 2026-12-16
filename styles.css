@@ -155,7 +155,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 .model .name { font-weight: 500; font-size: 15px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .model .sub { font-size: 13px; color: var(--ink-2); }
 .model .line { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; gap: 6px; }
-.model .price { font-size: 16px; font-weight: 500; }
+.model .price { font-size: 16px; font-weight: 500; white-space: nowrap; }
 .model.empty .ph { filter: grayscale(1); opacity: .55; }
 
 /* Фото или «торец коробки» с названием, если фото нет */
@@ -176,6 +176,7 @@ textarea.input { min-height: 80px; resize: vertical; }
   color: var(--kraft-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 4px 2px;
 }
 .size b { font-size: 26px; font-weight: 500; line-height: 1; letter-spacing: -.5px; }
+.size b.long { font-size: 18px; letter-spacing: -.3px; }
 .size i { font-style: normal; font-size: 12px; margin-top: 4px; opacity: .85; }
 .size.zero { background: transparent; border-style: dashed; border-color: #B8C0CC; color: var(--ink-3); }
 .size.neg { border-color: var(--bad); }
@@ -226,7 +227,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 @media (min-width: 900px) { .stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
 .stat .l { font-size: 13px; color: var(--ink-2); }
-.stat .v { font-size: 24px; font-weight: 500; line-height: 1.2; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat .v { font-size: clamp(17px, 5.6vw, 24px); font-weight: 500; line-height: 1.2; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stat .d { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
 .stat.hero { grid-column: 1 / -1; }
 .stat.hero .v { font-size: 34px; }

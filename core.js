@@ -2,7 +2,7 @@
 'use strict';
 
 const CFG = window.SHOE_CONFIG || {};
-const APP_VERSION = '2.2.6';
+const APP_VERSION = '2.2.7';
 const TZ_H = CFG.tzHours || 5;
 const DAY = 864e5;
 const PIN_LEN = 6;
@@ -45,6 +45,21 @@ const Q = {
     App.queue = LS.get(Q.key(App.me.id), []);
     App.failed = LS.get(Q.fkey(App.me.id), []);
     Q.base = App.queue.map(o => o.id);
+    Q.fbase = App.failed.map(Q.fid);
+  },
+  fid: x => (x && x.op && x.op.id) || (x && (x.at + ':' + x.err)) || '',
+  fbase: [],
+  // то, что другая вкладка добавила в «Не записалось» после нашего последнего чтения, — берём к себе
+  freshFailed() {
+    if (!App.me) return false;
+    const disk = LS.get(Q.fkey(App.me.id), []);
+    if (!Array.isArray(disk)) return false;
+    const known = new Set(Q.fbase), mine = new Set(App.failed.map(Q.fid));
+    const extra = disk.filter(x => !known.has(Q.fid(x)) && !mine.has(Q.fid(x)));
+    Q.fbase = disk.map(Q.fid);
+    if (!extra.length) return false;
+    App.failed = capFailed(extra.concat(App.failed));
+    return true;
   },
   // Приложение могли открыть второй раз (значок + вкладка браузера). Перед записью берём то,
   // что добавила или уже отправила другая вкладка, — иначе одна вкладка затрёт записи другой.
@@ -68,7 +83,7 @@ const Q = {
     Q.index();
     return ok;
   },
-  saveFailed() { if (App.me) LS.set(Q.fkey(App.me.id), App.failed); },
+  saveFailed() { if (!App.me) return; Q.freshFailed(); LS.set(Q.fkey(App.me.id), App.failed); Q.fbase = App.failed.map(Q.fid); },
   // кто ещё ждёт отправки на этом телефоне (показываем на экране входа)
   index() {
     const idx = LS.get('ss-pending', {});
@@ -106,8 +121,9 @@ function h(s) {
 
 function money(n, noSign) {
   const v = Math.round(Number(n) || 0);
-  const s = Math.abs(v).toLocaleString('ru-RU').replace(/\s/g, ' ');
-  return (v < 0 ? '−' : '') + s + (noSign ? '' : ' ₸');
+  // неразрывные пробелы: «1 250 000 ₸» не разрывается на две строки
+  const s = Math.abs(v).toLocaleString('ru-RU').replace(/\s/g, '\u00a0');
+  return (v < 0 ? '−' : '') + s + (noSign ? '' : '\u00a0₸');
 }
 function signedMoney(n) { return (n > 0 ? '+' : '') + money(n); }
 // размер как на сервере (sizeVal_): 36, 36.5, «36,0» → 36; буквенные — до 6 знаков; иначе ''
@@ -122,6 +138,14 @@ function normSize(v) {
   return '';
 }
 // оплата частями: продажа «наличными» с частью «из них Kaspi» (у возврата обе суммы отрицательные)
+// обмен размера: возврат ↔ новая пара (сервер: ref новой пары = номер возврата; без связи — q:<номер операции возврата>)
+function exchangePair(list, x) {
+  if (!x || !list) return null;
+  const live = y => !/^Отмен/.test(y.status || '');
+  if (x.qty < 0) return list.find(y => y.qty > 0 && y.ref && y.ref === x.id && live(y)) || null;
+  if (x.qty > 0 && x.ref) return list.find(y => y.id === x.ref && y.qty < 0 && live(y)) || null;
+  return null;
+}
 function cashPart(x) { return x.pay === 'cash' ? x.sum - (Number(x.kaspi) || 0) : 0; }
 function kaspiPart(x) { return x.sum - cashPart(x); }
 function payLabel(x) { return x.pay === 'cash' && x.kaspi ? t('pay_split_n', { cash: money(Math.abs(cashPart(x))), kaspi: money(Math.abs(x.kaspi)) }) : t('pay_' + x.pay); }
@@ -389,6 +413,7 @@ async function doSync() {
       const moved = App.queue.length < n0;
       if (j.me) { App.me = Object.assign({}, App.me, j.me); LS.set('ss-me', App.me); }
       if (j.state) changed = setServer(j.state) || changed;
+      countRecheck(ops);
       App.net = 'ok'; App.netErr = ''; App.lastOk = Date.now(); LS.set('ss-last-ok', App.lastOk);
       // следующая пачка — сразу, но только если эта продвинулась (иначе — по таймеру, без бесконечного круга)
       if (App.queue.length && ops.length === BATCH && moved) syncAgain = true;
@@ -405,6 +430,14 @@ async function doSync() {
   const staleFlip = App.me && App.me.role === 'owner' && typeof Owner !== 'undefined' && Owner.stale() !== !!Owner._stale;
   if (changed || !App.state || staleFlip) { recompute(); render(); }
   else if (App.net !== prevNet || ops.length) renderNet();
+}
+
+// пересчёт кассы записан: сервер сверил его со свежими записями — если вышло не то, что видел продавец, сказать
+function countRecheck(ops) {
+  const lc = App.server && App.server.cash && App.server.cash.lastCount;
+  if (!lc) return;
+  const op = ops.find(o => o.op === 'cash' && o.kind === 'count' && o.seen != null && App.refs[o.id] && App.refs[o.id] === lc.id);
+  if (op && lc.diff !== op.seen) toast(t('count_recheck', { diff: lc.diff, sum: money(Math.abs(lc.diff)) }), { bad: lc.diff < 0, ms: 12000 });
 }
 
 // Ответ сервера по каждой операции: записано / отклонено (насовсем) / сбой (повторим).
@@ -437,6 +470,8 @@ function handleResults(ops, results) {
     if (r.ok) {
       drop.add(op.id);
       if (r.ref) App.refs[op.id] = String(r.ref).split(' ')[0];
+      // свой PIN сменили: старый больше не должен открывать телефон без связи (новый считается в фоне)
+      if (op.op === 'person' && op.person && op.person.pin && App.me && op.person.id === App.me.id) { LS.del('ss-pinv:' + App.me.id); savePinCheck(App.me.id, op.person.pin); }
       if (r.model && op.tempId) {
         App.queue.forEach(q => { if (q.model === op.tempId) q.model = r.model; });
         App.failed.forEach(x => { if (x.op && x.op.model === op.tempId) x.op.model = r.model; });
@@ -550,7 +585,7 @@ function deviceId() {
 
 async function login(pin) {
   let j;
-  if (App.token && App.locked && App.me) {
+  if (App.token && App.locked && App.me && !App.ui.notMe) {
     j = await post({ a: 'unlock', t: App.token, pin, device: deviceLabel(), dev: deviceId() });
     if (!j.ok && j.err === 'auth') { endSession(); return { ok: false, err: 'unlock_auth' }; }
     if (!j.ok && j.err === 'unknown_action') j = await post({ a: 'login', pin, device: deviceLabel(), dev: deviceId() }); // старый сервер
@@ -563,8 +598,9 @@ async function login(pin) {
   App.token = j.token; App.me = j.me;
   LS.set('ss-token', j.token); LS.set('ss-me', j.me);
   // тот же человек после блокировки — оставляем экран; другой — всё с чистого листа
-  if (!prev || prev.id !== j.me.id) { App.server = null; App.serverKey = ''; App.state = null; App.tab = null; App.ui = {}; LS.del('ss-state'); }
-  if (oldToken && oldToken !== j.token) post({ a: 'logout', t: oldToken }, 8000).catch(() => {});
+  if (!prev || prev.id !== j.me.id || prev.role !== j.me.role || (prev.spot || '') !== (j.me.spot || '')) { App.server = null; App.serverKey = ''; App.state = null; App.tab = null; App.ui = {}; LS.del('ss-state'); }
+  if (oldToken && oldToken !== j.token) postLogout(oldToken);
+  flushLogouts();
   Q.load();
   migrateLegacy();
   App.locked = false; markActive(true);
@@ -589,12 +625,14 @@ async function savePinCheck(id, pin) {
     LS.set('ss-pinv:' + id, { salt, hash: await pinCheckHash(pin, salt), tries: 0 });
   } catch (e) {}
 }
-async function offlineUnlock(pin) {
+// noCount: вводит, возможно, другой человек («Это не я») — его неверный PIN не тратит попытки хозяина телефона
+async function offlineUnlock(pin, noCount) {
   if (!App.me || !App.token || !(window.crypto && crypto.subtle)) return null;
   const key = 'ss-pinv:' + App.me.id, v = LS.get(key, null);
-  if (!v || !v.salt || (v.tries || 0) >= 5) return null;
+  if (!v || !v.salt) return null;
+  if ((v.tries || 0) >= 5) return 'locked';
   if (await pinCheckHash(pin, v.salt) === v.hash) { v.tries = 0; LS.set(key, v); return true; }
-  v.tries = (v.tries || 0) + 1; LS.set(key, v);
+  if (!noCount) { v.tries = (v.tries || 0) + 1; LS.set(key, v); }
   return false;
 }
 
@@ -613,11 +651,23 @@ function migrateLegacy() {
   if (lf != null) LS.del('ss-failed');
 }
 
+// Закрыть вход на сервере. Нет связи — запомним и отправим при следующей связи (иначе вход висит в «Входы» 60 дней).
+function postLogout(token) {
+  if (!token || !App.api) return;
+  post({ a: 'logout', t: token }, 8000).catch(() => { const l = LS.get('ss-logout-pending', []); if (!l.includes(token)) LS.set('ss-logout-pending', l.concat(token).slice(-10)); });
+}
+function flushLogouts() {
+  const l = LS.get('ss-logout-pending', []);
+  if (!Array.isArray(l) || !l.length || !App.api) return;
+  LS.del('ss-logout-pending');
+  l.forEach(postLogout);
+}
+
 async function logout() {
   const n = App.queue.length;
   const ok = await ask(n ? t('logout_pending', { n, name: App.me ? App.me.name : '' }) : t('logout_q'), t('logout'));
   if (!ok) return;
-  if (App.token && App.api) post({ a: 'logout', t: App.token }, 8000).catch(() => {});
+  postLogout(App.token);
   endSession();
 }
 
@@ -649,7 +699,7 @@ function checkLock() {
   if (!App.token || !App.me || App.locked) return;
   // часы телефона перевели назад — тоже спрашиваем PIN (иначе блокировка не наступит никогда)
   if (Date.now() - App.active > LOCK_AFTER[App.me.role] || App.active > Date.now() + 5 * 60000) {
-    App.locked = true; App.lockedAt = Date.now(); pinBuf = ''; App.ui.pinMsg = '';
+    App.locked = true; App.lockedAt = Date.now(); pinBuf = ''; App.ui.pinMsg = ''; App.ui.notMe = false;
     closeSheet(true);
     render();
   }
@@ -716,15 +766,16 @@ let pinBuf = '', pinBusy = false;
 function renderLogin() {
   const dots = Array.from({ length: PIN_LEN }, (_, i) => '<span class="' + (i < pinBuf.length ? 'on' : '') + '"></span>').join('');
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', ''];
-  const locked = App.locked && App.me;
+  const locked = App.locked && App.me && !App.ui.notMe;
   const others = Q.others();
+  const pm = App.ui.pinMsg, msg = pm && typeof pm === 'object' ? (pm.e ? errText(pm.e) : t(pm.k)) : pm;
   return '<div class="login">' + logoSvg() + '<h1>' + h(locked ? App.me.name : t('app_name')) + '</h1>' +
-    '<p class="muted" id="pin-msg" role="status" aria-live="polite">' + h(App.ui.pinMsg || (locked ? t('locked_hint') : t('enter_pin'))) + '</p>' +
+    '<p class="muted" id="pin-msg" role="status" aria-live="polite">' + h(msg || (locked ? t('locked_hint') : t('enter_pin'))) + '</p>' +
     '<div class="dots' + (pinBusy ? ' busy' : '') + '" aria-hidden="true">' + dots + '</div>' +
     '<div class="keypad">' + keys.map(k => k === 'del' ? '<button class="ghost" data-act="pin-del" aria-label="' + h(t('erase')) + '">' + h(t('erase')) + '</button>'
       : k === '' ? '<span></span>'
       : '<button data-act="pin" data-v="' + k + '"' + (pinBusy ? ' disabled' : '') + '>' + k + '</button>').join('') + '</div>' +
-    (locked ? '<button class="btn link" data-act="not-me">' + h(t('not_me')) + '</button>' : '') +
+    (App.locked && App.me ? '<button class="btn link" data-act="not-me">' + h(App.ui.notMe ? t('back_to', { name: App.me.name }) : t('not_me')) + '</button>' : '') +
     (others.length ? '<p class="note small" style="max-width:360px">' + h(t('others_pending', { list: others.map(o => o.name + ' (' + o.n + ')').join(', ') })) + '</p>' : '') +
     langSwitch() + '</div>';
 }
@@ -760,7 +811,7 @@ const Sheet = {
       out.body + '</div></div>';
     const sh = root.querySelector('.sheet');
     if (!first) sh.scrollTop = scroll;
-    if (active) { const el = document.getElementById(active); if (el) { el.focus({ preventScroll: true }); if (el.setSelectionRange && el.type !== 'number' && typeof el.value === 'string') { const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } } }
+    if (active) { const el = document.getElementById(active); if (el) { this.busy = true; try { el.focus({ preventScroll: true }); } finally { this.busy = false; } if (el.setSelectionRange && el.type !== 'number' && typeof el.value === 'string') { const n = el.value.length; try { el.setSelectionRange(n, n); } catch (e) {} } } }
     else if (first && out.focus) { const el = document.getElementById(out.focus); if (el) el.focus(); }
     else if (first) { const x = sh.querySelector('.x'); if (x) x.focus({ preventScroll: true }); }
     document.body.style.overflow = 'hidden';
@@ -777,7 +828,19 @@ const Sheet = {
 };
 const SHEETS = {};
 function closeSheet(fromPop) { Sheet.close(fromPop); }
-window.addEventListener('popstate', () => { if (Sheet.cur) Sheet.close(true); });
+let askBack = null; // открыт вопрос «да/нет»: «Назад» отвечает «нет»
+// в окне набрано то, что жалко потерять (новая модель: название или фото)
+Sheet.dirty = function () { const c = this.cur, d = c && c.data; return !!(c && c.name === 'intake' && d && d.newModel && ((d.newModel.name || '').trim() || d.photo)); };
+function closeSheetAsk() {
+  if (!Sheet.dirty()) { closeSheet(); return; }
+  ask(t('discard_q'), t('discard'), { danger: true, cancel: t('keep_editing') }).then(ok => { if (ok) closeSheet(); });
+}
+window.addEventListener('popstate', () => {
+  if (askBack) { const f = askBack; askBack = null; f(false); if (Sheet.cur) history.pushState({ sheet: 1 }, ''); return; }
+  if (!Sheet.cur) return;
+  if (Sheet.dirty()) { history.pushState({ sheet: 1 }, ''); closeSheetAsk(); return; }
+  Sheet.close(true);
+});
 
 // Простое окно «да/нет» поверх всего
 function ask(text, okLabel, opts) {
@@ -791,9 +854,10 @@ function ask(text, okLabel, opts) {
       '<button class="btn ' + (opts && opts.danger ? 'danger' : 'primary') + '" data-x="1">' + h(okLabel || t('ok')) + '</button></div></div>';
     document.body.appendChild(box);
     box.querySelector('[data-x="1"]').focus();
-    const done = v => { box.remove(); document.removeEventListener('keydown', onKey, true); if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch (e) {} resolve(v); };
+    const done = v => { if (askBack === done) askBack = null; box.remove(); document.removeEventListener('keydown', onKey, true); if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch (e) {} resolve(v); };
     const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
     document.addEventListener('keydown', onKey, true);
+    askBack = done;
     box.addEventListener('click', e => {
       const b = e.target.closest('[data-x]');
       if (b || e.target === box) done(b ? b.dataset.x === '1' : false);
@@ -853,7 +917,7 @@ const ACTS = {
   retry() { sync(); },
   net() { Sheet.open('net'); },
   close() { closeSheet(); },
-  'sheet-bg'(el, e) { if (e.target === el) closeSheet(); },
+  'sheet-bg'(el, e) { if (e.target === el) closeSheetAsk(); },
   lang(el) {
     App.lang = el.dataset.v; LS.set('ss-lang', App.lang); render();
   },
@@ -866,10 +930,9 @@ const ACTS = {
   },
   'pin-del'() { if (pinBusy) return; pinBuf = pinBuf.slice(0, -1); App.ui.pinMsg = ''; render(); },
   logout() { logout(); },
-  'not-me'() {
-    if (App.token && App.api) post({ a: 'logout', t: App.token }, 8000).catch(() => {});
-    App.locked = false; endSession();
-  },
+  // «Это не я»: вход прежнего человека не трогаем (случайное нажатие ничего не ломает) — просто вводят свой PIN.
+  // Вход другого человека закроет прежний сам (login()).
+  'not-me'() { if (pinBusy) return; App.ui.notMe = !App.ui.notMe; pinBuf = ''; App.ui.pinMsg = ''; render(); },
   // запись, которую сервер раз за разом не может принять, можно отложить в «Сервер не принял» (там есть «Повторить»)
   'park-op'(el) {
     const op = App.queue.find(x => x.id === el.dataset.id);
@@ -908,25 +971,34 @@ const INPUTS = {};
 async function doLogin() {
   if (pinBuf.length !== PIN_LEN || pinBusy) return;
   const pin = pinBuf;
-  pinBusy = true; App.ui.pinMsg = t('checking'); render();
+  pinBusy = true; App.ui.pinMsg = { k: 'checking' }; render();
   let bad = false;
+  const KEYS = { locked: 'pin_locked', bad_pin: 'pin_wrong', inactive: 'pin_inactive', unlock_auth: 'err_auth', busy: 'login_busy', server: 'login_busy', not_setup: 'err_not_setup' };
   try {
-    const j = await login(pin);
+    let j = await login(pin);
+    // сервер занят — одна повторная попытка через 3 с, PIN заново не набирать
+    if (!j.ok && (j.err === 'busy' || j.err === 'server')) { await new Promise(r => setTimeout(r, 3000)); j = await login(pin); }
     if (!j.ok) {
       bad = true;
-      App.ui.pinMsg = j.err === 'locked' ? t('pin_locked') : j.err === 'bad_pin' ? t('pin_wrong') : j.err === 'inactive' ? t('pin_inactive') : j.err === 'unlock_auth' ? t('err_auth') : errText(j.err);
-    } else App.ui.pinMsg = '';
+      App.ui.pinMsg = KEYS[j.err] ? { k: KEYS[j.err] } : { e: j.err };
+    } else { App.ui.pinMsg = ''; App.ui.notMe = false; }
   } catch (e) {
     // нет связи: на экране блокировки свой PIN проверим на телефоне — продавать можно и без интернета
-    const ok = App.locked ? await offlineUnlock(pin).catch(() => null) : null;
-    if (ok) { App.locked = false; App.ui.pinMsg = ''; markActive(true); recompute(); }
-    else { bad = true; App.ui.pinMsg = ok === false ? t('pin_wrong') : t('net_offline_login'); }
+    // («Это не я» и нет связи: чужой PIN проверить нечем, а свой — откроет телефон как обычно)
+    let ok = App.locked && !(e && e.message === 'bad_response') ? await offlineUnlock(pin, App.ui.notMe).catch(() => null) : null;
+    if (ok === false && App.ui.notMe) ok = null;
+    if (ok === true) { App.locked = false; App.ui.pinMsg = ''; App.ui.notMe = false; markActive(true); recompute(); }
+    else {
+      bad = true;
+      App.ui.pinMsg = { k: ok === false ? 'pin_wrong' : ok === 'locked' ? 'pin_offline_locked' : e && e.message === 'bad_response' ? 'err_bad_response' : 'net_offline_login' };
+    }
   }
   pinBuf = ''; pinBusy = false;
   if (bad && navigator.vibrate) try { navigator.vibrate(120); } catch (e) {}
   render();
 }
 
+document.addEventListener('focusin', e => { const el = e.target; if (!Sheet.busy && el && el.dataset && el.dataset.select != null && el.select) try { el.select(); } catch (x) {} });
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
@@ -1024,6 +1096,7 @@ function start() {
   window.addEventListener('storage', e => {
     if (e.key === 'ss-token' && (e.newValue ? JSON.parse(e.newValue) : '') !== App.token) location.reload();
     else if (App.me && e.key === Q.key(App.me.id) && Q.fresh()) { recompute(); render(); }
+    else if (App.me && e.key === Q.fkey(App.me.id) && Q.freshFailed()) { recompute(); render(); Sheet.refresh(); }
   });
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     const hadWorker = !!navigator.serviceWorker.controller; // при первой установке «новая версия» не показываем

@@ -191,7 +191,8 @@ const Seller = {
         add(op.model, String(op.size), -1);
         const who = (op.after && exch[op.after]) || { user: App.me.name, userId: App.me.id };
         const row = { id: 'q:' + op.id, ts: op.ts, model: op.model, modelName: m ? title(m) : '', size: String(op.size), qty: 1, price: op.price, sum: op.price,
-          pay: op.pay === 'split' ? 'cash' : op.pay, kaspi: op.pay === 'split' ? Number(op.kaspi) || 0 : 0, status: '', user: who.user, userId: who.userId, pending: true };
+          pay: op.pay === 'split' ? 'cash' : op.pay, kaspi: op.pay === 'split' ? Number(op.kaspi) || 0 : 0, status: '', user: who.user, userId: who.userId, pending: true,
+          ref: op.after ? ((App.refs || {})[op.after] || 'q:' + op.after) : '' };
         const d = opDay(op.ts);
         (d < td ? s.recent : s.sales).unshift(row);
         s.cash.sales += cashPart(row); s.cash.balance += cashPart(row);
@@ -200,10 +201,16 @@ const Seller = {
         const sid = op.sale || (op.saleOp && ((App.refs || {})[op.saleOp] || 'q:' + op.saleOp));
         // после полуночи вчерашние продажи уже в «недавних» — отмену ищем и там
         const x = s.sales.find(y => y.id === sid) || s.recent.find(y => y.id === sid);
+        const undo = y => {
+          y.status = 'Отменена'; add(y.model, y.size, y.qty > 0 ? 1 : -1);
+          s.cash.sales -= cashPart(y); s.cash.balance -= cashPart(y);
+          if (y.userId === App.me.id) my(-y.sum, -y.qty, rowDay(y));
+          // отменили возврат — исходная продажа снова обычная
+          if (y.qty < 0 && y.ref) { const o = s.sales.find(z => z.id === y.ref) || s.recent.find(z => z.id === y.ref); if (o && /^Возврат/.test(o.status)) o.status = ''; }
+        };
         if (x && !x.status) {
-          x.status = 'Отменена'; add(x.model, x.size, x.qty > 0 ? 1 : -1);
-          s.cash.sales -= cashPart(x); s.cash.balance -= cashPart(x);
-          if (x.userId === App.me.id) my(-x.sum, -x.qty, rowDay(x));
+          const pair = exchangePair(s.sales.concat(s.recent), x); // обмен отменяется целиком, как на сервере
+          undo(x); if (pair) undo(pair);
         }
       } else if (op.op === 'return') {
         const x = s.sales.find(y => y.id === op.sale) || s.recent.find(y => y.id === op.sale);
@@ -214,7 +221,7 @@ const Seller = {
           // возврат записывается на продавшего (как на сервере); оплата частями — возвращается так же
           const k = pay === 'cash' && x.kaspi > 0 && !op.pay ? Math.min(x.kaspi, price) : 0;
           const row = { id: 'q:' + op.id, ts: op.ts, model: x.model, modelName: x.modelName, size: x.size, qty: -1, price, sum: -price,
-            pay, kaspi: -k, status: '', user: x.user || App.me.name, userId: x.userId || App.me.id, by: App.me.name, pending: true };
+            pay, kaspi: -k, status: '', user: x.user || App.me.name, userId: x.userId || App.me.id, by: App.me.name, pending: true, ref: x.id };
           exch[op.id] = { user: row.user, userId: row.userId };
           const d = opDay(op.ts);
           if (d >= td) s.sales.unshift(row);
@@ -269,7 +276,7 @@ SHEETS.sale = function (d) {
     '<div class="muted small">' + h(t('rec_price')) + ': ' + (m.price ? money(m.price) : '—') + (m.minPrice ? '<br>' + h(t('min_price')) + ': ' + money(m.minPrice) : '') + '</div></div></div>';
   body += '<div class="field-label">' + h(t('size')) + '</div><div class="sizes" role="group" aria-label="' + h(t('size')) + '">' + (sizes.length ? sizes.map(z => {
     const q = stock[z] || 0;
-    return '<button class="size' + (q <= 0 ? ' zero' : '') + (q < 0 ? ' neg' : '') + '" data-act="pick-size" data-v="' + h(z) + '" aria-pressed="' + (d.size === z) + '"><b>' + h(z) + '</b><i>' + (q > 0 ? h(t('pcs', { n: q })) : h(t('none'))) + '</i></button>';
+    return '<button class="size' + (q <= 0 ? ' zero' : '') + (q < 0 ? ' neg' : '') + '" data-act="pick-size" data-v="' + h(z) + '" aria-pressed="' + (d.size === z) + '"><b' + (String(z).length > 3 ? ' class="long"' : '') + '>' + h(z) + '</b><i>' + (q > 0 ? h(t('pcs', { n: q })) : h(t('none'))) + '</i></button>';
   }).join('') : '<p class="muted">' + h(t('no_sizes')) + '</p>') + '</div>';
   if (d.size && (stock[d.size] || 0) <= 0) {
     body += '<div class="note warn" style="margin-top:10px">' + h(t('size_zero', { size: d.size })) +
@@ -315,7 +322,9 @@ SHEETS.saleInfo = function (d) {
   const cancelled = /^Отмен/.test(x.status);
   // возврат и обмен отменяет тот, кто их оформил (в их строке «Продавец» — автор первой продажи), как на сервере
   const mine = x.by ? x.by === App.me.name : x.userId === App.me.id;
-  const fresh = Date.now() - x.ts < (App.state.undoMin || 15) * 60000;
+  // неотправленная — время с этого телефона; записанная — по часам сервера (телефон может спешить или отставать)
+  const fresh = (x.pending ? Date.now() : Date.now() + (Number(App.clockOff) || 0)) - x.ts < (App.state.undoMin || 15) * 60000;
+  const pair = exchangePair(App.state.sales.concat(App.state.recent || []), x);
   let body = '<div class="card"><div class="kv"><span>' + h(t('when')) + '</span><b>' + h(whenLabel(x.ts)) + '</b></div>' +
     '<div class="kv"><span>' + h(t('size')) + '</span><b>' + h(x.size) + '</b></div>' +
     '<div class="kv"><span>' + h(x.qty < 0 ? t('refunded') : t('price')) + '</span><b class="num">' + money(Math.abs(x.sum)) + '</b></div>' +
@@ -323,12 +332,13 @@ SHEETS.saleInfo = function (d) {
     '<div class="kv"><span>' + h(t('seller')) + '</span><b>' + h(x.user) + '</b></div>' +
     (x.status ? '<div class="kv"><span>' + h(t('status')) + '</span><b>' + h(/^Отмен/.test(x.status) ? t('cancelled') : t('returned')) + '</b></div>' : '') + '</div>';
   if (!cancelled && !/^Возврат/.test(x.status)) {
-    if (x.pending || (mine && fresh)) {
-      body += '<div class="foot"><button class="btn danger block" data-act="sale-cancel" data-id="' + h(x.id) + '">' + h(t('cancel_sale')) + '</button>' +
-        '<p class="muted small">' + h(t('cancel_hint')) + '</p></div>';
+    if ((x.pending || mine) && fresh) {
+      const a = pair && x.qty > 0 ? pair.size : x.size, b = pair && x.qty > 0 ? x.size : pair && pair.size;
+      body += '<div class="foot"><button class="btn danger block" data-act="sale-cancel" data-id="' + h(x.id) + '">' + h(pair ? t('cancel_exchange', { a, b }) : x.qty < 0 ? t('cancel_return') : t('cancel_sale')) + '</button>' +
+        '<p class="muted small">' + h(pair ? t('cancel_hint_exchange', { a, b }) : x.qty < 0 ? t('cancel_hint_return') : t('cancel_hint')) + '</p></div>';
     } else {
       body += '<p class="note" style="margin-top:12px">' + h(!mine && fresh ? t('cancel_other', { name: x.user, n: App.state.undoMin || 15 }) : t('cancel_owner_only', { n: App.state.undoMin || 15 })) + '</p>';
-      if (x.qty > 0) body += '<div class="foot"><button class="btn block" data-act="return-pick" data-id="' + h(x.id) + '">' + icon('undo') + h(t('customer_return')) + '</button></div>';
+      if (x.qty > 0 && !x.pending) body += '<div class="foot"><button class="btn block" data-act="return-pick" data-id="' + h(x.id) + '">' + icon('undo') + h(t('customer_return')) + '</button></div>';
     }
   }
   return { title: h(x.modelName), body };
@@ -349,15 +359,16 @@ function returnable(s, q) {
 }
 function returnList(list) {
   if (!list.length) return '<div class="empty-box">' + h(t('return_none')) + '</div>';
+  const more = list.length > 80 ? '<p class="muted small center">' + h(t('more_refine', { n: list.length - 80 })) + '</p>' : '';
   return '<div class="list">' + list.slice(0, 80).map(x => '<button class="item" data-act="return-pick" data-id="' + h(x.id) + '"><div class="grow"><div class="t">' + h(x.modelName) + ', ' + h(x.size) + '</div>' +
-    '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(payLabel(x)) + '</div></div><div class="r num"><b>' + money(x.sum) + '</b></div></button>').join('') + '</div>';
+    '<div class="s">' + h(whenLabel(x.ts)) + ', ' + h(payLabel(x)) + '</div></div><div class="r num"><b>' + money(x.sum) + '</b></div></button>').join('') + '</div>' + more;
 }
 
 SHEETS.returnConfirm = function (d) {
   const x = findSale(d.id);
   if (!x) return { title: '', body: '<p>' + h(t('sale_gone')) + '</p>' };
   const m = findModel(x.model), s = App.state;
-  const old = (s.returnDays || 14) * 86400e3 < Date.now() - x.ts;
+  const old = (s.returnDays || 14) * 86400e3 < Date.now() + (Number(App.clockOff) || 0) - x.ts;
   const ex = d.xsize && !old;
   let body;
   if (ex) {
@@ -376,7 +387,7 @@ SHEETS.returnConfirm = function (d) {
     const sizes = Seller.sizesOf(s, m).filter(z => String(z) !== String(x.size));
     if (sizes.length) body += '<div class="field-label" style="margin-top:14px">' + h(ex ? t('size') : t('exchange_pick')) + '</div><div class="sizes" role="group">' + sizes.map(z => {
       const q = stock[z] || 0;
-      return '<button class="size' + (q <= 0 ? ' zero' : '') + '" data-act="exch-size" data-v="' + h(z) + '" aria-pressed="' + (d.xsize === z) + '"><b>' + h(z) + '</b><i>' + (q > 0 ? h(t('pcs', { n: q })) : h(t('none'))) + '</i></button>';
+      return '<button class="size' + (q <= 0 ? ' zero' : '') + '" data-act="exch-size" data-v="' + h(z) + '" aria-pressed="' + (d.xsize === z) + '"><b' + (String(z).length > 3 ? ' class="long"' : '') + '>' + h(z) + '</b><i>' + (q > 0 ? h(t('pcs', { n: q })) : h(t('none'))) + '</i></button>';
     }).join('') + '</div>';
   }
   body += '<div class="foot">' + (ex
@@ -392,7 +403,7 @@ SHEETS.cashCount = function (d) {
   const amount = d.amount === '' ? null : Number(d.amount);
   const diff = amount == null ? null : amount - c.balance;
   let body = '<p class="muted">' + h(t('cash_count_text')) + '</p>' +
-    '<div class="card"><div class="kv"><span>' + h(t('cash_expected')) + '</span><b class="num">' + money(c.balance) + '</b></div></div>' +
+    '<div class="card"><div class="kv"><span>' + h(t('cash_expected')) + (App.lastOk ? '<br><span class="muted small">' + h(t('as_of', { when: whenLabel(App.lastOk) })) + '</span>' : '') + '</span><b class="num">' + money(c.balance) + '</b></div></div>' +
     '<label class="field"><span>' + h(t('cash_actual')) + '</span><input class="input num" id="cc-amount" inputmode="numeric" data-in="cc-amount" value="' + h(d.amount) + '" autocomplete="off"></label>' +
     '<div id="cc-diff">' + cashCountDiff(diff) + '</div>' +
     '<div class="foot"><button class="btn primary block" data-act="cashcount-go" id="cc-go"' + (amount == null ? ' disabled' : '') + '>' + h(t('save')) + '</button></div>';
@@ -423,7 +434,7 @@ SHEETS.cashOp = function (d) {
   const handover = d.kind === 'handover';
   let body = '';
   if (handover) body += '<p class="muted">' + h(t('handover_text', { sum: money(s.cash.balance) })) + '</p>';
-  body += '<label class="field"><span>' + h(t('amount')) + '</span><input class="input num" id="cash-amount" inputmode="numeric" data-in="cash-amount" value="' + (d.amount || '') + '"></label>';
+  body += '<label class="field"><span>' + h(t('amount')) + '</span><input class="input num" id="cash-amount" inputmode="numeric" data-in="cash-amount" data-select value="' + (d.amount || '') + '"></label>';
   if (handover) {
     body += '<div class="field-label">' + h(t('how')) + '</div><div class="seg" style="margin-bottom:14px">' +
       '<button data-act="cash-how" data-v="kaspi" aria-pressed="' + (d.how === 'kaspi') + '">' + icon('phone') + h(t('how_kaspi')) + '</button>' +
@@ -548,23 +559,29 @@ Object.assign(ACTS, {
     try {
       if (((s.stock[m.id] || {})[d.size] || 0) <= 0 && !(await ask(t('size_zero_confirm', { size: d.size }), t('sell_anyway')))) return;
       // 800 вместо 8 000 (или лишний ноль) — один вопрос, про ноль; иначе — про минимальную цену
+      if (d.price > 10000000) { toast(t('price_too_big'), { bad: true }); return; }
+      if (!m.price && priceOdd(d.price, m) && !(await ask(t('price_big_confirm', { sum: money(d.price) }), t('sell_for', { sum: money(d.price) })))) return;
       const far = m.price && Math.abs(d.price - m.price) >= m.price * 0.3;
       if (far && !(await ask(t('price_far_confirm', { sum: money(d.price), rec: money(m.price) }), t('sell_for', { sum: money(d.price) })))) return;
       if (!far && m.minPrice && d.price < m.minPrice && !(await ask(t('below_min_confirm', { min: money(m.minPrice) }), t('sell_anyway')))) return;
     } finally { d.busy = false; }
-    if (!Sheet.cur || Sheet.cur.data !== d) return;
+    if (Sheet.cur && Sheet.cur.data !== d) return; // открыли другое окно
     const price = Math.round(d.price), split = d.pay === 'split', k = split ? Math.round(Number(d.kaspi) || 0) : 0;
     if (split && !(k > 0 && k < price)) return;
     const op = enqueue(split ? { op: 'sale', model: m.id, size: d.size, price, pay: 'split', kaspi: k } : { op: 'sale', model: m.id, size: d.size, price, pay: d.pay });
-    closeSheet();
+    if (Sheet.cur) closeSheet();
     const how = split ? t('pay_split_n', { cash: money(price - k), kaspi: money(k) }) : t('pay_' + d.pay);
-    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(price) + ', ' + how }), { action: t('cancel'), fn: () => cancelSaleOp(op), ms: 8000 });
+    toast(t('sold_toast', { name: m.name, size: d.size, sum: money(price) + ', ' + how }), { action: t('cancel'), ms: 8000,
+      fn: async () => { if (await ask(t('cancel_confirm', { name: m.name, size: d.size }), t('cancel_sale'), { danger: true, cancel: t('keep') })) cancelSaleOp(op); } });
   },
   'sale-open'(el) { Sheet.open('saleInfo', { id: el.dataset.id }); },
   async 'sale-cancel'(el) {
     const x = findSale(el.dataset.id); if (!x) return;
-    if (!(await ask(t('cancel_confirm', { name: x.modelName, size: x.size }), t('cancel_sale'), { danger: true, cancel: t('keep') }))) return;
-    cancelSale(x);
+    const pair = exchangePair(App.state.sales.concat(App.state.recent || []), x);
+    const a = pair && x.qty > 0 ? pair.size : x.size, b = pair && x.qty > 0 ? x.size : pair && pair.size;
+    const q = pair ? t('cancel_exchange_q', { name: x.modelName, a, b }) : x.qty < 0 ? t('cancel_return_q', { name: x.modelName, size: x.size }) : t('cancel_confirm', { name: x.modelName, size: x.size });
+    if (!(await ask(q, pair ? t('cancel_exchange_go') : x.qty < 0 ? t('cancel_return') : t('cancel_sale'), { danger: true, cancel: t('keep') }))) return;
+    cancelSale(x, pair);
     closeSheet();
   },
   'return-open'() { Sheet.open('returns', { q: '' }); },
@@ -593,26 +610,34 @@ Object.assign(ACTS, {
     closeSheet();
     toast(t('exchange_done', { a: x.size, b: d.xsize }));
   },
-  'cashcount-open'() { Sheet.open('cashCount', { amount: '' }); },
+  'cashcount-open'() { Sheet.open('cashCount', { amount: '' }); if (App.net !== 'offline') sync(); },
   async 'cashcount-go'() {
     const d = Sheet.cur.data;
     if (d.amount === '') return;
     const amount = Math.round(Number(d.amount) || 0);
     const diff = amount - App.state.cash.balance;
     if (diff && !(await ask(diff < 0 ? t('count_short_confirm', { sum: money(-diff) }) : t('count_over_confirm', { sum: money(diff) }), t('save')))) return;
-    enqueue({ op: 'cash', kind: 'count', amount });
+    const stale = App.net !== 'ok' && App.net !== 'sending'; // до enqueue: он сразу начинает отправку
+    enqueue({ op: 'cash', kind: 'count', amount, seen: diff });
     closeSheet();
-    toast(diff ? t('count_saved_diff', { sum: signedMoney(diff) }) : t('count_match_long'), App.state.cash.balance > 0 ? { action: t('handover'), fn: () => ACTS['handover-open'](), ms: 8000 } : {});
+    toast(stale ? t('count_saved_offline') : diff ? t('count_saved_diff', { sum: signedMoney(diff) }) : t('count_match_long'), !stale && App.state.cash.balance > 0 ? { action: t('handover'), fn: () => ACTS['handover-open'](), ms: 8000 } : {});
   },
   'handover-open'() { Sheet.open('cashOp', { kind: 'handover', amount: Math.max(0, App.state.cash.balance), how: 'kaspi', note: '' }); },
   'expense-open'() { Sheet.open('cashOp', { kind: 'expense', amount: '', note: '' }); },
   'cash-how'(el) { Sheet.cur.data.how = el.dataset.v; Sheet.refresh(); },
   'cash-chip'(el) { Sheet.cur.data.note = el.dataset.v; Sheet.refresh(); },
-  'cash-go'() {
+  async 'cash-go'() {
     const d = Sheet.cur.data;
+    if (d.busy) return;
     const amount = Math.round(Number(String(d.amount).replace(/\s/g, '')) || 0);
     if (!(amount > 0)) { toast(t('enter_amount'), { bad: true }); return; }
     if (d.kind === 'expense' && !d.note) { toast(t('expense_need_note'), { bad: true }); return; }
+    const bal = App.me.role === 'owner' ? null : App.state.cash.balance;
+    if (bal != null && amount > Math.max(0, bal)) {
+      d.busy = true;
+      let ok; try { ok = await ask(t('cash_over_q', { sum: money(amount), bal: money(Math.max(0, bal)) }), d.kind === 'expense' ? t('expense_go', { sum: money(amount) }) : t('handover_go', { sum: money(amount) })); } finally { d.busy = false; }
+      if (!ok || !Sheet.cur || Sheet.cur.data !== d) return;
+    }
     const op = { op: 'cash', kind: d.kind, amount, how: d.how || '', note: d.note || '' };
     if (App.me.role === 'owner') op.spot = d.spot;
     enqueue(op);
@@ -689,7 +714,7 @@ Object.assign(ACTS, {
       // такая модель на точке уже есть (то же название и цвет) — предлагаем добавить пары к ней, а не заводить вторую плитку
       const norm = v => String(v || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
       const spot = App.me.role === 'owner' ? d.spot : App.me.spot;
-      const twin = (App.state.models || []).find(m => !/^new-/.test(m.id) && m.active !== false && (!m.spot || m.spot === spot) &&
+      const twin = (App.state.models || []).find(m => m.active !== false && (!m.spot || m.spot === spot) &&
         norm(m.name) === norm(nm.name) && norm(m.color) === norm(nm.color));
       if (twin) {
         d.busy = true;
@@ -805,8 +830,22 @@ function cancelSaleOp(op) {
   enqueue(ref ? { op: 'cancel', sale: ref } : { op: 'cancel', saleOp: op.id });
   toast(t('cancelled_done'));
 }
-function cancelSale(x) {
-  if (x.pending) { cancelSaleOp({ id: x.id.slice(2) }); return; }
-  enqueue({ op: 'cancel', sale: x.id });
-  toast(t('cancelled_done'));
+// у модели нет рекомендованной цены: лишний или потерянный ноль видно по ценам других моделей точки
+function priceOdd(price, m) {
+  const ps = (App.state.models || []).filter(y => y.id !== m.id && y.price > 0 && (!m.spot || !y.spot || y.spot === m.spot)).map(y => y.price);
+  const top = ps.length ? Math.max.apply(null, ps) : 0, low = ps.length ? Math.min.apply(null, ps) : 0;
+  return price < 1000 || price > Math.max(top * 2, 50000) || (low >= 3000 && price < low / 3);
+}
+function cancelSale(x, pair) {
+  const one = y => {
+    if (!y.pending) { enqueue({ op: 'cancel', sale: y.id }); return; }
+    const id = y.id.slice(2);
+    if (unqueue(id)) return;
+    const ref = App.refs[id];
+    enqueue(ref ? { op: 'cancel', sale: ref } : { op: 'cancel', saleOp: id });
+  };
+  one(x);
+  // обмен: обе половины на сервере — он отменит вторую сам; неотправленную половину убираем отдельно
+  if (pair && (pair.pending || x.pending)) one(pair);
+  toast(pair ? t('exchange_cancelled') : x.qty < 0 ? t('return_cancelled') : t('cancelled_done'));
 }

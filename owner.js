@@ -547,7 +547,22 @@ const Owner = {
         if (c) { const st = op.status || (op.undo ? 'undo' : 'ok'); c.status = st === 'undo' ? 'pending' : st === 'reject' ? 'rejected' : 'ok'; c.confirmed = c.status === 'ok'; }
       }
       else if (op.op === 'revoke') { s.sessions = (s.sessions || []).filter(x => op.session ? x.id !== op.session : (x.person !== op.person || x.current)); }
-      else if (op.op === 'check') { const p = s.intakes.find(x => x.id === op.intake); if (p) { p.checked = 'да'; if (op.sizes) { p.sizes = op.sizes; p.pairs = Object.values(op.sizes).reduce((a, b) => a + b, 0); } } }
+      else if (op.op === 'check') {
+        const p = s.intakes.find(x => x.id === op.intake);
+        if (p) {
+          p.checked = 'да';
+          if (op.sizes) {
+            // поправка прихода сразу меняет остаток — на точке, где модель сейчас
+            const m = s.models.find(x => x.id === p.model), sp = m ? m.spot : p.spot, old = p.sizes || {};
+            const ms = ((s.stock[sp] = s.stock[sp] || {})[p.model] = s.stock[sp][p.model] || {});
+            new Set(Object.keys(old).concat(Object.keys(op.sizes))).forEach(z => {
+              const d = (Number(op.sizes[z]) || 0) - (Number(old[z]) || 0);
+              if (d) ms[z] = (ms[z] || 0) + d;
+            });
+            p.sizes = op.sizes; p.pairs = Object.values(op.sizes).reduce((a, b) => a + b, 0);
+          }
+        }
+      }
       else if (op.op === 'model') {
         const m = s.models.find(x => x.id === op.model);
         if (m && op.fields.spot && op.fields.spot !== m.spot && s.stock[m.spot] && s.stock[m.spot][m.id]) {
